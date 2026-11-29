@@ -254,6 +254,42 @@ def api_create_event(req: LifeEventRequest):
         conn.close()
     return {"status": "success", "id": event_id}
 
+class EventDatePatch(BaseModel):
+    event_date: str
+
+class MilestoneDatePatch(BaseModel):
+    start_date: str
+
+@app.patch("/api/events/{event_id}")
+def api_patch_event_date(event_id: int, req: EventDatePatch):
+    event_date = req.event_date.strip()
+    if not event_date:
+        raise HTTPException(status_code=400, detail="Date is required")
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("UPDATE life_events SET event_date = ? WHERE id = ?", (event_date, event_id))
+    updated = cursor.rowcount
+    conn.commit()
+    conn.close()
+    if not updated:
+        raise HTTPException(status_code=404, detail="Life event not found")
+    return {"status": "success"}
+
+@app.patch("/api/milestones/{milestone_id}")
+def api_patch_milestone_date(milestone_id: int, req: MilestoneDatePatch):
+    start_date = req.start_date.strip()
+    if not start_date:
+        raise HTTPException(status_code=400, detail="Date is required")
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("UPDATE milestones SET start_date = ? WHERE id = ?", (start_date, milestone_id))
+    updated = cursor.rowcount
+    conn.commit()
+    conn.close()
+    if not updated:
+        raise HTTPException(status_code=404, detail="Milestone not found")
+    return {"status": "success"}
+
 @app.delete("/api/events/{event_id}")
 def api_delete_event(event_id: int):
     conn = get_connection()

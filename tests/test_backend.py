@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from backend.database import init_db, get_connection
 from backend.main import (
+    EventDatePatch,
     LifeEventRequest,
     PersonRequest,
     ProfileRequest,
@@ -16,6 +17,7 @@ from backend.main import (
     api_get_events,
     api_get_persons,
     api_get_profile,
+    api_patch_event_date,
     api_save_profile,
 )
 
@@ -106,6 +108,10 @@ class TestBygoneLifeTrajectory(unittest.TestCase):
         saved = api_get_profile()
         self.assertEqual(saved["birth_date"], "1995-01-01")
         self.assertIsNone(saved["death_date"])
+
+        moved = api_patch_event_date(events[0]["id"], EventDatePatch(event_date="2001-09-08"))
+        self.assertEqual(moved["status"], "success")
+        self.assertEqual(api_get_events()[0]["event_date"], "2001-09-08")
 
         deleted = api_delete_event(events[0]["id"])
         self.assertEqual(deleted["status"], "success")
