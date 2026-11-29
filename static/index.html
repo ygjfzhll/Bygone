@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bygone (昔我) - 星空生命轨迹</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+</head>
+<body>
+  <main id="skyStage">
+    <div id="starrySkyContainer">
+      <canvas id="starryCanvas"></canvas>
+      <div id="starTooltip" class="star-tooltip"></div>
+    </div>
+    <div class="sky-caption">
+      <div class="star-legend">
+        <span><i class="swatch birth"></i>出生 · 蜷着的小婴儿</span>
+        <span><i class="swatch stage"></i>多年阶段</span>
+        <span><i class="swatch event"></i>一段经历</span>
+        <span><i class="swatch memory"></i>某年的媒体</span>
+        <span><i class="swatch death"></i>生命终点</span>
+      </div>
+      <div id="starDetail" class="star-detail">点一颗星星，查看那一段人生。</div>
+    </div>
+  </main>
+
+  <header>
+    <div class="brand">
+      <h1>Bygone</h1>
+      <p>星空生命轨迹</p>
+    </div>
+    <div class="user-corner">
+      <div class="user-chip" id="userChip">
+        <span class="user-mark" id="userMark">我</span>
+        <span class="user-chip-text">
+          <strong id="userChipName">未填写</strong>
+          <small id="userChipMeta">个人信息已收起</small>
+        </span>
+      </div>
+      <button type="button" id="editProfileBtn" class="edit-toggle" aria-expanded="false" aria-controls="editorDrawer">编辑</button>
+      <div id="editorDrawer" class="editor-drawer" hidden>
+        <section class="card">
+          <h2>个人信息</h2>
+          <p class="hint">平时只在右上角露出名字。这里才能修改。生命终点可以留空。</p>
+          <div class="form-grid">
+            <input type="text" id="profileName" placeholder="姓名">
+            <input type="date" id="profileBirthDate" title="出生年月日">
+            <input type="date" id="profileDeathDate" title="生命终点，还没发生就留空">
+            <input type="text" id="profileBirthPlace" placeholder="出生地点">
+            <input type="number" step="any" id="profileBirthLat" placeholder="出生纬度，可选">
+            <input type="number" step="any" id="profileBirthLon" placeholder="出生经度，可选">
+            <button id="saveProfileBtn" type="button">保存个人信息</button>
+          </div>
+          <div id="profileStatus" class="status-msg"></div>
+        </section>
+
+        <details class="card">
+          <summary>记下一段人生</summary>
+          <p class="hint">上学、交友、工作、结婚、生子，以及当时的心情。只保存你写下的文字。</p>
+          <div class="form-grid">
+            <input type="text" id="eventTitle" placeholder="这段经历的名字">
+            <select id="eventCategory">
+              <option value="birth">出生</option>
+              <option value="growth">成长</option>
+              <option value="school">上学</option>
+              <option value="study">学习</option>
+              <option value="friendship">交友</option>
+              <option value="work">工作</option>
+              <option value="marriage">结婚</option>
+              <option value="child">生子</option>
+              <option value="family">家庭</option>
+              <option value="parting">离别</option>
+              <option value="death">生命终点</option>
+              <option value="other">其他</option>
+            </select>
+            <input type="date" id="eventDate" title="开始日期">
+            <input type="date" id="eventEnd" title="结束日期，可留空">
+            <select id="eventEmotion">
+              <option value="unspecified">心情（可不填）</option>
+              <option value="joy">喜</option>
+              <option value="anger">怒</option>
+              <option value="sorrow">哀</option>
+              <option value="delight">乐</option>
+              <option value="mixed">五味杂陈</option>
+              <option value="calm">平静</option>
+            </select>
+            <input type="text" id="eventPlace" placeholder="地点（只有你确实知道时才填）">
+            <input type="text" id="eventSummary" placeholder="发生了什么">
+            <input type="text" id="eventInsight" placeholder="当时怎么面对，留下什么感悟">
+            <button id="addEventBtn" type="button">放到星空上</button>
+          </div>
+          <div id="eventPersonChoices" class="person-choices"></div>
+          <div id="eventStatus" class="status-msg"></div>
+          <div id="eventsList" class="events-list"></div>
+        </details>
+
+        <details class="card">
+          <summary>多年阶段</summary>
+          <p class="hint">幼儿园、小学、一段工作，这种跨过多年的时期放在这里。</p>
+          <div class="form-grid">
+            <input type="text" id="milestoneTitle" placeholder="阶段名称">
+            <select id="milestoneCategory">
+              <option value="birth">出生/童年</option>
+              <option value="kindergarten">幼儿园</option>
+              <option value="school">小学/中学</option>
+              <option value="university">大学/高等教育</option>
+              <option value="work">工作/职业生涯</option>
+              <option value="family">结婚/成家/生子</option>
+              <option value="other">其他人生节点</option>
+            </select>
+            <input type="date" id="milestoneStart" title="开始日期">
+            <input type="date" id="milestoneEnd" title="结束日期，可选">
+            <input type="text" id="milestoneDesc" placeholder="阶段描述">
+            <button id="addMilestoneBtn" type="button">添加阶段</button>
+          </div>
+          <div id="milestonesList" class="editor-list"></div>
+        </details>
+
+        <details class="card">
+          <summary>亲友</summary>
+          <div class="form-grid">
+            <input type="text" id="personName" placeholder="姓名">
+            <select id="personRelation">
+              <option value="发小">发小</option>
+              <option value="同学">同学</option>
+              <option value="朋友">朋友</option>
+              <option value="同事">同事</option>
+              <option value="家人">家人</option>
+              <option value="其他">其他</option>
+            </select>
+            <input type="text" id="personNotes" placeholder="备注">
+            <button id="addPersonBtn" type="button">添加</button>
+          </div>
+          <div id="personsList" class="editor-list"></div>
+        </details>
+
+        <details class="card" id="mediaDetails">
+          <summary>媒体、足迹与时间线</summary>
+          <div class="scan-form">
+            <input type="text" id="folderPathInput" placeholder="本地文件夹绝对路径">
+            <button id="scanBtn" type="button">扫描</button>
+          </div>
+          <div id="scanStatus" class="status-msg"></div>
+          <div id="map"></div>
+          <div id="timelineContainer" class="editor-list">
+            <p class="hint">暂无媒体记忆。</p>
+          </div>
+        </details>
+      </div>
+    </div>
+  </header>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="/static/app.js?v=3"></script>
+</body>
+</html>
