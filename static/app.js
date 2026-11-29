@@ -56,6 +56,9 @@ document.addEventListener('DOMContentLoaded', () => {
   let skyTime = 0;
   let skyLoopId = 0;
   let skyHasBirth = false;
+  let skyDrag = null;
+  let skyLayout = null;
+  let suppressStarClick = false;
 
   let allPersons = [];
   let starNodes = []; // Store drawn star coordinates for hover interaction
@@ -679,7 +682,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const detail = document.getElementById('starDetail');
     if (!detail) return;
     if (!node) {
-      detail.innerHTML = '<span class="hint">点一颗星星，查看出生、多年阶段、一段经历，或某一年的媒体。灰色小星是按年聚合的照片和视频，不是新编的回忆。</span>';
+      detail.innerHTML = '<span class="hint">拖动时出生和经历的日期先不动，底部时间轴跟着走。松手后才保存到落下的位置。灰色小星不能拖。</span>';
       return;
     }
     const people = (node.detail.people || []).map((person) => (
@@ -746,43 +749,68 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
+    const dayMs = 86400000;
     const times = nodes.map((node) => node.date.getTime());
-    let start = Math.min.apply(null, times);
-    let end = Math.max.apply(null, times);
-    const hasDeath = nodes.some((node) => node.type === 'death');
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    if (!hasDeath && today.getTime() > end) end = today.getTime();
-    if (end <= start) end = start + 86400000 * 365;
-    const span = end - start;
+    let dataStart = Math.min.apply(null, times);
+    let dataEnd = Math.max.apply(null, times);
+    if (dataEnd <= dataStart) dataEnd = dataStart + dayMs * 30;
+    const dataSpan = Math.max(dataEnd - dataStart, dayMs * 18);
+    const fittedPad = dataSpan * 0.22;
+    let start = dataStart - fittedPad;
+    let end = dataEnd + fittedPad;
+    if (skyDrag && skyDrag.view) {
+      start = skyDrag.view.start;
+      end = skyDrag.view.end;
+    }
+    const span = Math.max(dayMs, end - start);
+    let axisStart = start;
+    let axisEnd = end;
+    if (skyDrag && skyDrag.axis) {
+      axisStart = skyDrag.axis.start;
+      axisEnd = skyDrag.axis.end;
+    }
+    const axisSpan = Math.max(dayMs, axisEnd - axisStart);
 
-    const padX = 72;
-    const padTop = 48;
-    const axisY = height - 28;
+    const caption = document.querySelector('.sky-caption');
+    const header = document.querySelector('header');
+    const captionSpace = (caption ? caption.offsetHeight : 132) + 52;
+    const headerSpace = (header ? header.offsetHeight : 72) + 16;
+    const padX = Math.max(92, Math.min(140, width * 0.1));
+    const axisY = Math.max(height * 0.58, height - captionSpace);
     const usableWidth = Math.max(1, width - padX * 2);
-    const centerY = (padTop + axisY) / 2;
-    const amplitude = Math.max(32, (axisY - padTop) * 0.28);
+    const skyTop = headerSpace + 20;
+    const skyBottom = Math.max(skyTop + 150, axisY - 64);
+    const midY = (skyTop + skyBottom) / 2;
+    const rise = Math.max(64, Math.min(150, (skyBottom - skyTop) * 0.38));
 
-    const placed = nodes.map((node) => {
-      const ratio = (node.date.getTime() - start) / span;
-      return {
-        node,
-        ratio,
-        x: padX + ratio * usableWidth,
-        y: centerY + Math.sin(ratio * Math.PI * 3) * amplitude
-      };
-    });
+    const timeRatio = (time) => Math.min(1, Math.max(0, (time - start) / span));
+    const xAt = (time) => padX + timeRatio(time) * usableWidth;
+    const yAt = (time) => {
+      const ratio = timeRatio(time);
+      const eased = ratio * 0.84 + (1 - Math.cos(ratio * Math.PI)) * 0.08;
+      return midY + rise / 2 - eased * rise;
+    };
+    const axisRatio = (time) => Math.min(1, Math.max(0, (time - axisStart) / axisSpan));
+    const xAtAxis = (time) => padX + axisRatio(time) * usableWidth;
+    skyLayout = { padX: padX, plotRight: padX + usableWidth, axisY: axisY, start: start, end: end, span: span };
+
+    const placed = nodes.map((node) => ({
+      node,
+      ratio: timeRatio(node.date.getTime()),
+      x: xAt(node.date.getTime()),
+      y: yAt(node.date.getTime())
+    }));
 
     const spreadGroup = (group) => {
       if (group.length < 2) return;
       const mid = (group.length - 1) / 2;
       group.forEach((point, index) => {
-        point.y = Math.max(padTop + 8, Math.min(axisY - 18, point.y + (index - mid) * 22));
+        point.y = Math.max(skyTop, Math.min(skyBottom, point.y + (index - mid) * 28));
       });
     };
     let group = [];
     placed.forEach((point) => {
-      if (!group.length || Math.abs(point.x - group[group.length - 1].x) < 18) group.push(point);
+      if (!group.length || Math.abs(point.x - group[group.length - 1].x) < 36) group.push(point);
       else {
         spreadGroup(group);
         group = [point];
@@ -790,40 +818,141 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     spreadGroup(group);
 
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    if (skyDrag && skyDrag.pointerX != null) {
+      const active = placed.filter((point) => point.node.key === skyDrag.key)[0];
+      if (active) {
+        active.x = skyDrag.pointerX;
+        const ratio = Math.min(1, Math.max(0, (skyDrag.previewTime - axisStart) / axisSpan));
+        const eased = ratio * 0.84 + (1 - Math.cos(ratio * Math.PI)) * 0.08;
+        active.y = midY + rise / 2 - eased * rise;
+      }
+    }
+
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(padX, axisY);
     ctx.lineTo(width - padX, axisY);
     ctx.stroke();
 
-    const startYear = new Date(start).getFullYear();
-    const endYear = new Date(end).getFullYear();
-    const step = Math.max(1, Math.ceil(Math.max(1, endYear - startYear) / 8));
+    const ticks = [];
+    const pushTick = (time, label) => {
+      if (time < axisStart - dayMs || time > axisEnd + dayMs) return;
+      ticks.push({ time: time, label: label });
+    };
+    if (axisSpan <= dayMs * 80) {
+      const step = axisSpan <= dayMs * 24 ? 3 : axisSpan <= dayMs * 45 ? 5 : 10;
+      const first = new Date(axisStart);
+      first.setHours(0, 0, 0, 0);
+      let yearShown = false;
+      for (let time = first.getTime(); time <= axisEnd + dayMs * 0.2; time += step * dayMs) {
+        const date = new Date(time);
+        const month = String(date.getMonth() + 1).padStart(2, '0');
+        const day = String(date.getDate()).padStart(2, '0');
+        const label = yearShown ? (month + '-' + day) : (date.getFullYear() + '-' + month + '-' + day);
+        yearShown = true;
+        pushTick(time, label);
+      }
+    } else if (axisSpan <= dayMs * 800) {
+      let year = new Date(axisStart).getFullYear();
+      let month = new Date(axisStart).getMonth();
+      while (new Date(year, month, 1).getTime() <= axisEnd) {
+        const date = new Date(year, month, 1);
+        const label = month === 0 ? String(year) : (year + '-' + String(month + 1).padStart(2, '0'));
+        pushTick(date.getTime(), label);
+        month += 1;
+        if (month > 11) {
+          month = 0;
+          year += 1;
+        }
+      }
+    } else {
+      const firstYear = new Date(axisStart).getFullYear();
+      const lastYear = new Date(axisEnd).getFullYear();
+      const step = Math.max(1, Math.ceil(Math.max(1, lastYear - firstYear) / 8));
+      for (let year = firstYear; year <= lastYear; year += step) {
+        pushTick(new Date(year, 0, 1).getTime(), String(year));
+      }
+    }
+
     ctx.fillStyle = '#94a3b8';
     ctx.font = '11px sans-serif';
     ctx.textAlign = 'center';
-    for (let year = startYear; year <= endYear; year += step) {
-      const ratio = Math.min(1, Math.max(0, (new Date(year, 0, 1).getTime() - start) / span));
-      const x = padX + ratio * usableWidth;
-      ctx.fillText(String(year), x, height - 8);
+    let lastTickX = -999;
+    ticks.forEach((tick) => {
+      const x = xAtAxis(tick.time);
+      if (x < padX - 4 || x > width - padX + 4 || x - lastTickX < 56) return;
+      lastTickX = x;
+      ctx.fillText(tick.label, x, axisY + 18);
       ctx.beginPath();
       ctx.moveTo(x, axisY - 4);
       ctx.lineTo(x, axisY + 4);
       ctx.stroke();
+    });
+
+    function traceLifePath(points) {
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      if (points.length === 2) {
+        const dx = points[1].x - points[0].x;
+        const dy = points[1].y - points[0].y;
+        ctx.quadraticCurveTo(points[0].x + dx * 0.45, points[0].y + dy * 0.18, points[1].x, points[1].y);
+        return;
+      }
+      for (let i = 0; i < points.length - 1; i++) {
+        const p0 = points[Math.max(0, i - 1)];
+        const p1 = points[i];
+        const p2 = points[i + 1];
+        const p3 = points[Math.min(points.length - 1, i + 2)];
+        ctx.bezierCurveTo(
+          p1.x + (p2.x - p0.x) / 6,
+          p1.y + (p2.y - p0.y) / 6,
+          p2.x - (p3.x - p1.x) / 6,
+          p2.y - (p3.y - p1.y) / 6,
+          p2.x,
+          p2.y
+        );
+      }
     }
-    ctx.textAlign = 'right';
-    ctx.fillText(hasDeath ? '终点' : '至今', width - padX, height - 8);
 
     if (placed.length > 1) {
-      ctx.beginPath();
-      ctx.moveTo(placed[0].x, placed[0].y);
-      for (let i = 1; i < placed.length; i++) ctx.lineTo(placed[i].x, placed[i].y);
-      ctx.strokeStyle = 'rgba(251, 191, 36, 0.8)';
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([5, 6]);
-      ctx.stroke();
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
       ctx.setLineDash([]);
+      traceLifePath(placed);
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.16)';
+      ctx.lineWidth = 6;
+      ctx.stroke();
+      traceLifePath(placed);
+      ctx.strokeStyle = 'rgba(253, 230, 138, 0.88)';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (skyDrag) {
+      const active = placed.filter((point) => point.node.key === skyDrag.key)[0];
+      if (active) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(248, 250, 252, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(active.x, active.y);
+        ctx.lineTo(active.x, axisY);
+        ctx.stroke();
+        const label = formatLifeDate(new Date(skyDrag.previewTime || active.node.date));
+        ctx.font = '12px sans-serif';
+        const boxW = ctx.measureText(label).width + 18;
+        const boxX = Math.min(width - padX - boxW, Math.max(padX, active.x - boxW / 2));
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+        ctx.fillRect(boxX, axisY + 8, boxW, 22);
+        ctx.fillStyle = '#f8fafc';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, boxX + boxW / 2, axisY + 19);
+        ctx.restore();
+      }
     }
 
     const colors = {
@@ -849,7 +978,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function drawNewborn(x, y, time) {
-      const size = Math.max(64, Math.min(78, height * 0.11));
+      const size = Math.max(56, Math.min(66, height * 0.09));
       const t = (time || 0) / 1000;
       const breath = Math.sin(t * 1.7);
       const kickA = kickWave(t, 0);
@@ -1075,6 +1204,11 @@ document.addEventListener('DOMContentLoaded', () => {
         ctx.textAlign = 'center';
         const label = point.node.title.length > 12 ? point.node.title.slice(0, 12) + '…' : point.node.title;
         ctx.fillText(label, point.x, point.y - radius - 8);
+        if (kind === 'event' || kind === 'milestone') {
+          ctx.fillStyle = '#cbd5e1';
+          ctx.font = '10px sans-serif';
+          ctx.fillText(formatLifeDate(point.node.date), point.x, point.y + radius + 14);
+        }
       }
 
       starNodes.push({ x: point.x, y: point.y, radius: radius + 8, event: point.node });
@@ -1109,8 +1243,9 @@ document.addEventListener('DOMContentLoaded', () => {
         break;
       }
     }
+    if (skyDrag) return;
     if (hovered) {
-      canvas.style.cursor = 'pointer';
+      canvas.style.cursor = canDragStar(hovered.event) ? 'grab' : 'pointer';
       tooltip.style.display = 'block';
       tooltip.style.left = (hovered.x + 15) + 'px';
       tooltip.style.top = (hovered.y - 10) + 'px';
@@ -1129,7 +1264,134 @@ document.addEventListener('DOMContentLoaded', () => {
     tooltip.style.display = 'none';
   });
 
+  function canDragStar(node) {
+    return node && (node.type === 'birth' || node.type === 'death' || node.type === 'event' || node.type === 'milestone');
+  }
+
+  function applyStarDate(key, date) {
+    const value = formatLifeDate(date);
+    if ((key === 'birth' || key === 'death') && latestProfile) {
+      if (key === 'birth') latestProfile.birth_date = value;
+      else latestProfile.death_date = value;
+    } else if (key.indexOf('event-') === 0) {
+      const found = (latestEvents || []).find((item) => item.id === Number(key.slice(6)));
+      if (found) found.event_date = value;
+    } else if (key.indexOf('milestone-') === 0) {
+      const found = (latestMilestones || []).find((item) => item.id === Number(key.slice(10)));
+      if (found) found.start_date = value;
+    }
+    return value;
+  }
+
+  async function persistStarDate(key) {
+    if ((key === 'birth' || key === 'death') && latestProfile) {
+      await fetch('/api/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: latestProfile.name || '',
+          birth_date: latestProfile.birth_date || '',
+          birth_place: latestProfile.birth_place || '',
+          birth_lat: latestProfile.birth_lat ?? null,
+          birth_lon: latestProfile.birth_lon ?? null,
+          death_date: latestProfile.death_date || null
+        })
+      });
+      if (key === 'birth') profileBirthDate.value = latestProfile.birth_date || '';
+      if (key === 'death') profileDeathDate.value = latestProfile.death_date || '';
+      renderUserChip(latestProfile);
+    } else if (key.indexOf('event-') === 0) {
+      const found = (latestEvents || []).find((item) => item.id === Number(key.slice(6)));
+      if (!found) return;
+      await fetch('/api/events/' + found.id, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ event_date: found.event_date })
+      });
+    } else if (key.indexOf('milestone-') === 0) {
+      const found = (latestMilestones || []).find((item) => item.id === Number(key.slice(10)));
+      if (!found) return;
+      await fetch('/api/milestones/' + found.id, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ start_date: found.start_date })
+      });
+    }
+    loadAllData();
+  }
+
+  canvas.addEventListener('pointerdown', (event) => {
+    if (!skyLayout) return;
+    const rect = canvas.getBoundingClientRect();
+    const mouseX = event.clientX - rect.left;
+    const mouseY = event.clientY - rect.top;
+    let hit = null;
+    for (const node of starNodes) {
+      if (canDragStar(node.event) && Math.hypot(node.x - mouseX, node.y - mouseY) <= node.radius) {
+        hit = node;
+        break;
+      }
+    }
+    if (!hit) return;
+    skyDrag = {
+      key: hit.event.key,
+      pointerId: event.pointerId,
+      moved: false,
+      originX: mouseX,
+      originTime: hit.event.date.getTime(),
+      pointerX: mouseX,
+      previewTime: hit.event.date.getTime(),
+      view: { start: skyLayout.start, end: skyLayout.end },
+      axis: { start: skyLayout.start, end: skyLayout.end }
+    };
+    canvas.setPointerCapture(event.pointerId);
+    canvas.style.cursor = 'grabbing';
+    tooltip.style.display = 'none';
+    event.preventDefault();
+  });
+
+  canvas.addEventListener('pointermove', (event) => {
+    if (!skyDrag || event.pointerId !== skyDrag.pointerId || !skyLayout) return;
+    const rect = canvas.getBoundingClientRect();
+    const mouseX = event.clientX - rect.left;
+    if (Math.abs(mouseX - skyDrag.originX) > 3) skyDrag.moved = true;
+    if (!skyDrag.moved) return;
+    const x = Math.min(skyLayout.plotRight, Math.max(skyLayout.padX, mouseX));
+    const widthPx = Math.max(1, skyLayout.plotRight - skyLayout.padX);
+    const msPerPx = Math.max(1, skyDrag.view.end - skyDrag.view.start) / widthPx;
+    const pan = (x - skyDrag.originX) * msPerPx;
+    const previewTime = skyDrag.originTime + pan;
+    const dayMs = 86400000;
+    let axisStart = skyDrag.view.start;
+    let axisEnd = skyDrag.view.end;
+    if (previewTime < axisStart + dayMs) axisStart = previewTime - dayMs * 3;
+    if (previewTime > axisEnd - dayMs) axisEnd = previewTime + dayMs * 3;
+    skyDrag.axis = { start: axisStart, end: axisEnd };
+    skyDrag.pointerX = x;
+    skyDrag.previewTime = previewTime;
+    renderStarrySky(latestProfile, latestMilestones, latestEvents, latestAssets, { live: true });
+  });
+
+  canvas.addEventListener('pointerup', (event) => {
+    if (!skyDrag || event.pointerId !== skyDrag.pointerId) return;
+    const drag = skyDrag;
+    skyDrag = null;
+    canvas.style.cursor = 'default';
+    if (!drag.moved) return;
+    suppressStarClick = true;
+    applyStarDate(drag.key, new Date(drag.previewTime));
+    persistStarDate(drag.key);
+  });
+
+  canvas.addEventListener('pointercancel', () => {
+    skyDrag = null;
+  });
+
   canvas.addEventListener('click', (event) => {
+    if (suppressStarClick) {
+      suppressStarClick = false;
+      return;
+    }
     const rect = canvas.getBoundingClientRect();
     const mouseX = event.clientX - rect.left;
     const mouseY = event.clientY - rect.top;
