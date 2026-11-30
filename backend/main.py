@@ -1,11 +1,23 @@
 import os
-from fastapi import FastAPI, HTTPException, Body
+from fastapi import FastAPI, HTTPException, Body, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from typing import List, Optional
+from typing import Any, List, Optional
 from backend.database import init_db, get_connection
 from backend.scanner import scan_directory
+from backend.oss_store import upload_file
+from backend.shares import create_share, delete_share, list_shares, read_share
+from backend.friends import accept_friend, list_friendships, request_friend
+from backend.vectors import index_memory, search_memories
+from backend.archive import (
+    delete_asset, delete_milestone, delete_person, export_backup, import_backup,
+    list_stars, save_star, search_archive, set_asset_milestone, unlink_asset_person,
+    update_event, update_milestone, update_person,
+)
+from backend.config_store import add_config, delete_config, load_config, set_config
+from backend.accounts import bind_request_user, clear_session_cookie, ensure_admin, login_user, logout_user, create_user, delete_user, list_users, register_user, require_admin, require_permission, require_user_id, reset_user_password, set_session_cookie, set_user_role, OPEN_PATHS, COOKIE
 
 app = FastAPI(title="Bygone (昔我) - Life Trajectory & Personal Memory Retrieval")
 
@@ -54,34 +66,283 @@ class LifeEventRequest(BaseModel):
     place_name: Optional[str] = None
     person_ids: List[int] = []
 
+def duplicate_event(user_id, title, event_date, exclude_id=None):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT id FROM life_events
+        WHERE user_id = %s AND title = %s AND event_date = %s AND (%s IS NULL OR id <> %s)
+        LIMIT 1
+        """,
+        (user_id, title, event_date, exclude_id, exclude_id),
+    )
+    found = cursor.fetchone()
+    conn.close()
+    return found is not None
+
 def blank_to_none(value: Optional[str]) -> Optional[str]:
     if value is None:
         return None
     value = value.strip()
     return value or None
 
+
+class ConfigWrite(BaseModel):
+    key: str
+    value: Any
+
+
+@app.middleware("http")
+async def account_middleware(request: Request, call_next):
+    user = bind_request_user(request)
+    if request.url.path.startswith("/api") and request.url.path not in OPEN_PATHS and not request.url.path.startswith("/api/shared/"):
+        if not user:
+            return JSONResponse({"detail": "请先登录"}, status_code=401)
+    return await call_next(request)
+
+class AccountRequest(BaseModel):
+    username: str
+    password: str
+
+SECRET_KEYS = {"database_dsn", "oss_access_key_secret", "password", "password_hash"}
+
+def public_config():
+    data = load_config()
+    hidden = {}
+    for key, value in data.items():
+        if key in SECRET_KEYS:
+            hidden[key] = ""
+        elif key == "storage" and isinstance(value, dict):
+            storage = dict(value)
+            if storage.get("oss_access_key_secret"):
+                storage["oss_access_key_secret"] = ""
+            hidden[key] = storage
+        else:
+            hidden[key] = value
+    return hidden
+
+@app.post("/api/register")
+def api_register(req: AccountRequest):
+    try:
+        user, token = register_user(req.username, req.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    response = JSONResponse(user)
+    set_session_cookie(response, token)
+    return response
+
+@app.post("/api/login")
+def api_login(req: AccountRequest):
+    try:
+        user, token = login_user(req.username, req.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    response = JSONResponse(user)
+    set_session_cookie(response, token)
+    return response
+
+@app.post("/api/logout")
+def api_logout(request: Request):
+    logout_user(request.cookies.get(COOKIE))
+    response = JSONResponse({"status": "success"})
+    clear_session_cookie(response)
+    return response
+
+@app.get("/api/me")
+def api_me(request: Request):
+    return bind_request_user(request)
+
+@app.get("/api/config")
+def api_get_config():
+    require_permission("config.manage")
+    return public_config()
+
+@app.post("/api/config")
+def api_add_config(req: ConfigWrite):
+    require_permission("config.manage")
+    try:
+        return add_config(req.key, req.value)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+@app.put("/api/config")
+def api_set_config(req: ConfigWrite):
+    require_permission("config.manage")
+    try:
+        return set_config(req.key, req.value)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+@app.delete("/api/config/{key}")
+def api_delete_config(key: str):
+    require_permission("config.manage")
+    try:
+        return delete_config(key)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Config key not found")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+class NewUserRequest(BaseModel):
+    username: str
+    password: str
+
+class PasswordResetRequest(BaseModel):
+    password: str
+
+@app.get("/api/users")
+def api_list_users():
+    return list_users()
+
+@app.post("/api/users")
+def api_create_user(req: NewUserRequest):
+    try:
+        return create_user(req.username, req.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+@app.put("/api/users/{user_id}/password")
+def api_reset_user_password(user_id: int, req: PasswordResetRequest):
+    try:
+        if not reset_user_password(user_id, req.password):
+            raise HTTPException(status_code=404, detail="用户不存在")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"status": "success"}
+
+@app.delete("/api/users/{user_id}")
+def api_delete_user(user_id: int):
+    try:
+        if not delete_user(user_id):
+            raise HTTPException(status_code=404, detail="用户不存在")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"status": "success"}
+
+
+class RoleRequest(BaseModel):
+    role: str
+
+@app.put("/api/users/{user_id}/role")
+def api_set_user_role(user_id: int, req: RoleRequest):
+    try:
+        if not set_user_role(user_id, req.role):
+            raise HTTPException(status_code=404, detail="用户不存在")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"status": "success"}
+
+
+
+class FriendRequest(BaseModel):
+    username: str
+
+@app.get("/api/friends")
+def api_list_friends():
+    return list_friendships()
+
+@app.post("/api/friends")
+def api_request_friend(req: FriendRequest):
+    try:
+        return request_friend(req.username)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+@app.post("/api/friends/{friendship_id}/accept")
+def api_accept_friend(friendship_id: int):
+    try:
+        return accept_friend(friendship_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+class ShareRequest(BaseModel):
+    visibility: str
+    username: Optional[str] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+
+@app.get("/api/shares")
+def api_list_shares():
+    return list_shares()
+
+@app.post("/api/shares")
+def api_create_share(req: ShareRequest):
+    try:
+        return create_share(req.visibility, req.username, req.start_date, req.end_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+@app.delete("/api/shares/{share_id}")
+def api_delete_share(share_id: int):
+    if not delete_share(share_id):
+        raise HTTPException(status_code=404, detail="分享不存在")
+    return {"status": "success"}
+
+@app.get("/api/shared/{token}")
+def api_read_share(token: str):
+    try:
+        return read_share(token)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except LookupError:
+        raise HTTPException(status_code=404, detail="分享不存在或已取消")
+
 @app.on_event("startup")
 def startup_event():
     init_db()
+    ensure_admin()
+
+
+@app.post("/api/upload-oss")
+def api_upload_oss():
+    user_id = require_user_id()
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT path, object_key FROM assets WHERE user_id = %s", (user_id,))
+    rows = cursor.fetchall()
+    uploaded = 0
+    skipped = 0
+    errors = []
+    for row in rows:
+        if row.get("object_key"):
+            skipped += 1
+            continue
+        try:
+            object_key = upload_file(user_id, row["path"])
+            cursor.execute(
+                "UPDATE assets SET object_key = %s WHERE path = %s AND user_id = %s",
+                (object_key, row["path"], user_id),
+            )
+            conn.commit()
+            uploaded += 1
+        except Exception as exc:
+            conn.rollback()
+            errors.append(str(exc))
+    conn.close()
+    return {"uploaded": uploaded, "skipped": skipped, "errors": errors[:8]}
 
 @app.post("/api/scan")
 def api_scan(req: ScanRequest):
     try:
-        result = scan_directory(req.folder_path)
+        result = scan_directory(req.folder_path, require_user_id())
         return {"status": "success", **result}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 @app.get("/api/assets")
 def api_get_assets():
+    user_id = require_user_id()
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute("""
-        SELECT a.*, m.title as milestone_title 
-        FROM assets a 
-        LEFT JOIN milestones m ON a.milestone_id = m.id 
+        SELECT a.*, m.title as milestone_title
+        FROM assets a
+        LEFT JOIN milestones m ON a.milestone_id = m.id AND m.user_id = a.user_id
+        WHERE a.user_id = %s
         ORDER BY a.shooting_time DESC
-    """)
+    """, (user_id,))
     rows = cursor.fetchall()
     
     # Also fetch associated persons for each asset
@@ -91,8 +352,8 @@ def api_get_assets():
         cursor.execute("""
             SELECT p.* FROM persons p
             JOIN asset_persons ap ON p.id = ap.person_id
-            WHERE ap.asset_path = ?
-        """, (d['path'],))
+            WHERE ap.asset_path = %s AND p.user_id = %s
+        """, (d['path'], user_id))
         d['persons'] = [dict(pr) for pr in cursor.fetchall()]
         assets.append(d)
 
@@ -103,7 +364,7 @@ def api_get_assets():
 def api_get_profile():
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM user_profile LIMIT 1")
+    cursor.execute("SELECT * FROM user_profile WHERE user_id = %s LIMIT 1", (require_user_id(),))
     row = cursor.fetchone()
     conn.close()
     return dict(row) if row else None
@@ -112,10 +373,11 @@ def api_get_profile():
 def api_save_profile(req: ProfileRequest):
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("DELETE FROM user_profile") # Single user profile
+    user_id = require_user_id()
+    cursor.execute("DELETE FROM user_profile WHERE user_id = %s", (user_id,))
     cursor.execute("""
-        INSERT INTO user_profile (name, birth_date, birth_place, birth_lat, birth_lon, death_date)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO user_profile (name, birth_date, birth_place, birth_lat, birth_lon, death_date, user_id)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
     """, (
         req.name.strip(),
         req.birth_date,
@@ -123,6 +385,7 @@ def api_save_profile(req: ProfileRequest):
         req.birth_lat,
         req.birth_lon,
         blank_to_none(req.death_date),
+        user_id,
     ))
     conn.commit()
     conn.close()
@@ -132,7 +395,7 @@ def api_save_profile(req: ProfileRequest):
 def api_get_milestones():
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM milestones ORDER BY start_date ASC")
+    cursor.execute("SELECT * FROM milestones WHERE user_id = %s ORDER BY start_date ASC", (require_user_id(),))
     rows = cursor.fetchall()
     conn.close()
     return [dict(r) for r in rows]
@@ -142,9 +405,9 @@ def api_create_milestone(req: MilestoneRequest):
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute("""
-        INSERT INTO milestones (title, category, start_date, end_date, description)
-        VALUES (?, ?, ?, ?, ?)
-    """, (req.title, req.category, req.start_date, req.end_date, req.description))
+        INSERT INTO milestones (title, category, start_date, end_date, description, user_id)
+        VALUES (%s, %s, %s, %s, %s, %s)
+    """, (req.title, req.category, req.start_date, req.end_date, req.description, require_user_id()))
     conn.commit()
     conn.close()
     return {"status": "success"}
@@ -153,7 +416,7 @@ def api_create_milestone(req: MilestoneRequest):
 def api_get_persons():
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM persons")
+    cursor.execute("SELECT * FROM persons WHERE user_id = %s", (require_user_id(),))
     rows = cursor.fetchall()
     conn.close()
     return [dict(r) for r in rows]
@@ -163,21 +426,29 @@ def api_create_person(req: PersonRequest):
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute("""
-        INSERT INTO persons (name, relation_type, notes)
-        VALUES (?, ?, ?)
-    """, (req.name, req.relation_type, req.notes))
+        INSERT INTO persons (name, relation_type, notes, user_id)
+        VALUES (%s, %s, %s, %s)
+    """, (req.name, req.relation_type, req.notes, require_user_id()))
     conn.commit()
     conn.close()
     return {"status": "success"}
 
 @app.post("/api/asset-person")
 def api_link_asset_person(req: AssetPersonRequest):
+    user_id = require_user_id()
     conn = get_connection()
     cursor = conn.cursor()
     try:
+        cursor.execute("SELECT path FROM assets WHERE path = %s AND user_id = %s", (req.asset_path, user_id))
+        owned_asset = cursor.fetchone()
+        cursor.execute("SELECT id FROM persons WHERE id = %s AND user_id = %s", (req.person_id, user_id))
+        owned_person = cursor.fetchone()
+        if not owned_asset or not owned_person:
+            raise HTTPException(status_code=404, detail="Asset or person not found")
         cursor.execute("""
-            INSERT OR IGNORE INTO asset_persons (asset_path, person_id)
-            VALUES (?, ?)
+            INSERT INTO asset_persons (asset_path, person_id)
+            VALUES (%s, %s)
+            ON CONFLICT DO NOTHING
         """, (req.asset_path, req.person_id))
         conn.commit()
     finally:
@@ -187,16 +458,18 @@ def api_link_asset_person(req: AssetPersonRequest):
 
 @app.get("/api/events")
 def api_get_events():
+    user_id = require_user_id()
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM life_events ORDER BY event_date ASC, id ASC")
+    cursor.execute("SELECT * FROM life_events WHERE user_id = %s ORDER BY event_date ASC, id ASC", (user_id,))
     events = [dict(row) for row in cursor.fetchall()]
     cursor.execute("""
         SELECT ep.event_id, p.id, p.name, p.relation_type, p.notes
         FROM persons p
         JOIN event_persons ep ON p.id = ep.person_id
+        WHERE p.user_id = %s
         ORDER BY p.name ASC
-    """)
+    """, (user_id,))
     people_by_event = {}
     for row in cursor.fetchall():
         item = dict(row)
@@ -219,13 +492,17 @@ def api_create_event(req: LifeEventRequest):
         raise HTTPException(status_code=400, detail="Unknown life event category")
     if emotion not in ALLOWED_EMOTIONS:
         raise HTTPException(status_code=400, detail="Unknown emotion")
+    user_id = require_user_id()
+    if duplicate_event(user_id, title, event_date):
+        raise HTTPException(status_code=400, detail="同一时间已经有这段轨迹")
 
     conn = get_connection()
     cursor = conn.cursor()
     try:
         cursor.execute("""
-            INSERT INTO life_events (title, category, event_date, end_date, summary, emotion, insight, place_name)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO life_events (title, category, event_date, end_date, summary, emotion, insight, place_name, user_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING id
         """, (
             title,
             category,
@@ -235,18 +512,19 @@ def api_create_event(req: LifeEventRequest):
             emotion,
             blank_to_none(req.insight),
             blank_to_none(req.place_name),
+            user_id,
         ))
-        event_id = cursor.lastrowid
+        event_id = cursor.fetchone()["id"]
         person_ids = sorted(set(req.person_ids))
         if person_ids:
-            placeholders = ",".join("?" * len(person_ids))
-            cursor.execute(f"SELECT id FROM persons WHERE id IN ({placeholders})", person_ids)
-            valid_ids = {row[0] for row in cursor.fetchall()}
+            placeholders = ",".join(["%s"] * len(person_ids))
+            cursor.execute(f"SELECT id FROM persons WHERE user_id = %s AND id IN ({placeholders})", [require_user_id(), *person_ids])
+            valid_ids = {row["id"] for row in cursor.fetchall()}
             for person_id in person_ids:
                 if person_id not in valid_ids:
                     continue
                 cursor.execute(
-                    "INSERT OR IGNORE INTO event_persons (event_id, person_id) VALUES (?, ?)",
+                    "INSERT INTO event_persons (event_id, person_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
                     (event_id, person_id),
                 )
         conn.commit()
@@ -267,7 +545,7 @@ def api_patch_event_date(event_id: int, req: EventDatePatch):
         raise HTTPException(status_code=400, detail="Date is required")
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("UPDATE life_events SET event_date = ? WHERE id = ?", (event_date, event_id))
+    cursor.execute("UPDATE life_events SET event_date = %s WHERE id = %s AND user_id = %s", (event_date, event_id, require_user_id()))
     updated = cursor.rowcount
     conn.commit()
     conn.close()
@@ -282,7 +560,7 @@ def api_patch_milestone_date(milestone_id: int, req: MilestoneDatePatch):
         raise HTTPException(status_code=400, detail="Date is required")
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("UPDATE milestones SET start_date = ? WHERE id = ?", (start_date, milestone_id))
+    cursor.execute("UPDATE milestones SET start_date = %s WHERE id = %s AND user_id = %s", (start_date, milestone_id, require_user_id()))
     updated = cursor.rowcount
     conn.commit()
     conn.close()
@@ -294,8 +572,8 @@ def api_patch_milestone_date(milestone_id: int, req: MilestoneDatePatch):
 def api_delete_event(event_id: int):
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("DELETE FROM event_persons WHERE event_id = ?", (event_id,))
-    cursor.execute("DELETE FROM life_events WHERE id = ?", (event_id,))
+    cursor.execute("DELETE FROM event_persons WHERE event_id = %s", (event_id,))
+    cursor.execute("DELETE FROM life_events WHERE id = %s AND user_id = %s", (event_id, require_user_id()))
     deleted = cursor.rowcount
     conn.commit()
     conn.close()
@@ -309,11 +587,11 @@ def api_get_map_data():
     cursor = conn.cursor()
     
     # Get profile birth place
-    cursor.execute("SELECT name, birth_date, birth_place, birth_lat, birth_lon FROM user_profile LIMIT 1")
+    cursor.execute("SELECT name, birth_date, birth_place, birth_lat, birth_lon FROM user_profile WHERE user_id = %s LIMIT 1", (require_user_id(),))
     profile = cursor.fetchone()
 
     # Get assets with GPS
-    cursor.execute("SELECT path, file_type, shooting_time, time_confidence, latitude, longitude FROM assets WHERE latitude IS NOT NULL AND longitude IS NOT NULL")
+    cursor.execute("SELECT path, file_type, shooting_time, time_confidence, latitude, longitude FROM assets WHERE user_id = %s AND latitude IS NOT NULL AND longitude IS NOT NULL", (require_user_id(),))
     assets = [dict(r) for r in cursor.fetchall()]
     
     conn.close()
@@ -321,6 +599,130 @@ def api_get_map_data():
         "profile": dict(profile) if profile else None,
         "assets": assets
     }
+
+
+class StarPositionRequest(BaseModel):
+    key: str
+    x: float
+    y: float
+
+class AssetPathRequest(BaseModel):
+    path: str
+
+class AssetMilestoneRequest(BaseModel):
+    path: str
+    milestone_id: Optional[int] = None
+
+class AssetPersonRemoveRequest(BaseModel):
+    asset_path: str
+    person_id: int
+
+@app.get("/api/stars")
+def api_get_stars():
+    return list_stars()
+
+@app.put("/api/stars")
+def api_put_star(req: StarPositionRequest):
+    if not req.key.strip():
+        raise HTTPException(status_code=400, detail="Missing star key")
+    save_star(req.key.strip(), req.x, req.y)
+    return {"status": "success"}
+
+@app.put("/api/milestones/{milestone_id}")
+def api_update_milestone(milestone_id: int, req: MilestoneRequest):
+    if not update_milestone(milestone_id, req.title, req.category, req.start_date, req.end_date, req.description):
+        raise HTTPException(status_code=404, detail="Milestone not found")
+    return {"status": "success"}
+
+@app.delete("/api/milestones/{milestone_id}")
+def api_delete_milestone(milestone_id: int):
+    if not delete_milestone(milestone_id):
+        raise HTTPException(status_code=404, detail="Milestone not found")
+    return {"status": "success"}
+
+@app.put("/api/persons/{person_id}")
+def api_update_person(person_id: int, req: PersonRequest):
+    if not update_person(person_id, req.name, req.relation_type, req.notes):
+        raise HTTPException(status_code=404, detail="Person not found")
+    return {"status": "success"}
+
+@app.delete("/api/persons/{person_id}")
+def api_delete_person(person_id: int):
+    if not delete_person(person_id):
+        raise HTTPException(status_code=404, detail="Person not found")
+    return {"status": "success"}
+
+@app.put("/api/events/{event_id}")
+def api_update_event(event_id: int, req: LifeEventRequest):
+    title = req.title.strip()
+    category = req.category.strip()
+    event_date = req.event_date.strip()
+    emotion = (req.emotion or "unspecified").strip() or "unspecified"
+    if not title or not event_date:
+        raise HTTPException(status_code=400, detail="Title and date are required")
+    if category not in ALLOWED_EVENT_CATEGORIES or emotion not in ALLOWED_EMOTIONS:
+        raise HTTPException(status_code=400, detail="Unknown life event category")
+    if duplicate_event(require_user_id(), title, event_date, event_id):
+        raise HTTPException(status_code=400, detail="同一时间已经有这段轨迹")
+    ok = update_event(event_id, {
+        "title": title,
+        "category": category,
+        "event_date": event_date,
+        "end_date": blank_to_none(req.end_date),
+        "summary": blank_to_none(req.summary),
+        "emotion": emotion,
+        "insight": blank_to_none(req.insight),
+        "place_name": blank_to_none(req.place_name),
+    }, sorted(set(req.person_ids)))
+    if not ok:
+        raise HTTPException(status_code=404, detail="Life event not found")
+    return {"status": "success", "id": event_id}
+
+@app.delete("/api/assets")
+def api_delete_asset(req: AssetPathRequest):
+    if not delete_asset(req.path):
+        raise HTTPException(status_code=404, detail="Asset not found")
+    return {"status": "success"}
+
+@app.put("/api/assets/milestone")
+def api_asset_milestone(req: AssetMilestoneRequest):
+    if not set_asset_milestone(req.path, req.milestone_id):
+        raise HTTPException(status_code=404, detail="Asset or milestone not found")
+    return {"status": "success"}
+
+@app.delete("/api/asset-person")
+def api_unlink_asset_person(req: AssetPersonRemoveRequest):
+    unlink_asset_person(req.asset_path, req.person_id)
+    return {"status": "success"}
+
+@app.get("/api/search")
+def api_search(q: str = ""):
+    query = q.strip()
+    if not query:
+        return []
+    found = search_archive(query)
+    try:
+        seen = {(item["kind"], str(item["id"])) for item in found}
+        for item in search_memories(query):
+            key = (item["kind"], str(item["id"]))
+            if key not in seen:
+                found.append(item)
+                seen.add(key)
+    except Exception:
+        pass
+    return found
+
+@app.get("/api/backup")
+def api_export_backup():
+    return export_backup()
+
+@app.post("/api/backup")
+def api_import_backup(payload: dict = Body(...)):
+    try:
+        import_backup(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"status": "success"}
 
 # Serve static frontend if exists
 if os.path.exists("static"):

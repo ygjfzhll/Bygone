@@ -1,88 +1,215 @@
 import os
 import sqlite3
 
-DB_PATH = "bygone.db"
+from backend.config_store import get_config
+import psycopg
+from psycopg.rows import dict_row
 
-def get_db_path():
-    return os.environ.get("BYGONE_DB", DB_PATH)
+def get_dsn():
+    return os.environ.get("BYGONE_DSN") or get_config("database_dsn")
+
 
 def get_connection():
-    conn = sqlite3.connect(get_db_path())
-    conn.row_factory = sqlite3.Row
-    return conn
+    return psycopg.connect(get_dsn(), row_factory=dict_row)
+
 
 def ensure_column(cursor, table, column, definition):
-    cursor.execute(f"PRAGMA table_info({table})")
-    columns = {row[1] for row in cursor.fetchall()}
-    if column not in columns:
+    cursor.execute(
+        """
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = %s AND column_name = %s
+        """,
+        (table, column),
+    )
+    if cursor.fetchone() is None:
         cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+
+def _reset_identity(cursor, table):
+    cursor.execute(
+        f"""
+        SELECT setval(
+            pg_get_serial_sequence(%s, 'id'),
+            GREATEST(COALESCE((SELECT MAX(id) FROM {table}), 1), 1),
+            (SELECT COUNT(*) > 0 FROM {table})
+        )
+        """,
+        (table,),
+    )
+
+
+def migrate_sqlite_if_empty(conn):
+    sqlite_path = os.environ.get("BYGONE_SQLITE") or get_config("sqlite_path", "bygone.db")
+    if not os.path.exists(sqlite_path):
+        return
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT
+            (SELECT COUNT(*) FROM user_profile) +
+            (SELECT COUNT(*) FROM milestones) +
+            (SELECT COUNT(*) FROM persons) +
+            (SELECT COUNT(*) FROM assets) +
+            (SELECT COUNT(*) FROM life_events) AS n
+        """
+    )
+    if cursor.fetchone()["n"]:
+        return
+
+    source = sqlite3.connect(sqlite_path)
+    source.row_factory = sqlite3.Row
+    src = source.cursor()
+
+    def rows(sql):
+        try:
+            src.execute(sql)
+            return src.fetchall()
+        except sqlite3.Error:
+            return []
+
+    for row in rows("SELECT * FROM milestones"):
+        cursor.execute(
+            """
+            INSERT INTO milestones (id, title, category, start_date, end_date, description)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (id) DO NOTHING
+            """,
+            (row["id"], row["title"], row["category"], row["start_date"], row["end_date"], row["description"]),
+        )
+    for row in rows("SELECT * FROM persons"):
+        cursor.execute(
+            """
+            INSERT INTO persons (id, name, relation_type, notes)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (id) DO NOTHING
+            """,
+            (row["id"], row["name"], row["relation_type"], row["notes"]),
+        )
+    for row in rows("SELECT * FROM user_profile"):
+        death_date = row["death_date"] if "death_date" in row.keys() else None
+        cursor.execute(
+            """
+            INSERT INTO user_profile (id, name, birth_date, birth_place, birth_lat, birth_lon, death_date)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (id) DO NOTHING
+            """,
+            (row["id"], row["name"], row["birth_date"], row["birth_place"], row["birth_lat"], row["birth_lon"], death_date),
+        )
+    for row in rows("SELECT * FROM assets"):
+        cursor.execute(
+            """
+            INSERT INTO assets (path, file_type, shooting_time, time_confidence, latitude, longitude, source, milestone_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (path) DO NOTHING
+            """,
+            (
+                row["path"], row["file_type"], row["shooting_time"], row["time_confidence"],
+                row["latitude"], row["longitude"], row["source"], row["milestone_id"],
+            ),
+        )
+    for row in rows("SELECT * FROM asset_persons"):
+        cursor.execute(
+            """
+            INSERT INTO asset_persons (asset_path, person_id)
+            VALUES (%s, %s)
+            ON CONFLICT DO NOTHING
+            """,
+            (row["asset_path"], row["person_id"]),
+        )
+    for row in rows("SELECT * FROM life_events"):
+        cursor.execute(
+            """
+            INSERT INTO life_events (id, title, category, event_date, end_date, summary, emotion, insight, place_name)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (id) DO NOTHING
+            """,
+            (
+                row["id"], row["title"], row["category"], row["event_date"], row["end_date"],
+                row["summary"], row["emotion"], row["insight"], row["place_name"],
+            ),
+        )
+    for row in rows("SELECT * FROM event_persons"):
+        cursor.execute(
+            """
+            INSERT INTO event_persons (event_id, person_id)
+            VALUES (%s, %s)
+            ON CONFLICT DO NOTHING
+            """,
+            (row["event_id"], row["person_id"]),
+        )
+    for table in ("user_profile", "milestones", "persons", "life_events"):
+        _reset_identity(cursor, table)
+    source.close()
+
 
 def init_db():
     conn = get_connection()
     cursor = conn.cursor()
 
-    # Media metadata only. Original files stay where they are.
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS assets (
-            path TEXT PRIMARY KEY,
-            file_type TEXT NOT NULL,
-            shooting_time TEXT,
-            time_confidence TEXT CHECK(time_confidence IN ('exif', 'inferred', 'unknown')),
-            latitude REAL,
-            longitude REAL,
-            source TEXT,
-            milestone_id INTEGER,
-            FOREIGN KEY (milestone_id) REFERENCES milestones(id)
-        )
-    """)
-
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS user_profile (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT,
-            birth_date TEXT,
-            birth_place TEXT,
-            birth_lat REAL,
-            birth_lon REAL,
-            death_date TEXT
-        )
-    """)
-    ensure_column(cursor, "user_profile", "death_date", "TEXT")
-
-    cursor.execute("""
+    cursor.execute(
+        """
         CREATE TABLE IF NOT EXISTS milestones (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
             title TEXT NOT NULL,
             category TEXT,
             start_date TEXT,
             end_date TEXT,
             description TEXT
         )
-    """)
-
-    cursor.execute("""
+        """
+    )
+    cursor.execute(
+        """
         CREATE TABLE IF NOT EXISTS persons (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
             name TEXT NOT NULL,
             relation_type TEXT,
             notes TEXT
         )
-    """)
-
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS asset_persons (
-            asset_path TEXT,
-            person_id INTEGER,
-            PRIMARY KEY (asset_path, person_id),
-            FOREIGN KEY (asset_path) REFERENCES assets(path),
-            FOREIGN KEY (person_id) REFERENCES persons(id)
+        """
+    )
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_profile (
+            id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+            name TEXT,
+            birth_date TEXT,
+            birth_place TEXT,
+            birth_lat DOUBLE PRECISION,
+            birth_lon DOUBLE PRECISION,
+            death_date TEXT
         )
-    """)
-
-    # User-written moments on the life trajectory. Nothing here is inferred.
-    cursor.execute("""
+        """
+    )
+    ensure_column(cursor, "user_profile", "death_date", "TEXT")
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS assets (
+            path TEXT PRIMARY KEY,
+            file_type TEXT NOT NULL,
+            shooting_time TEXT,
+            time_confidence TEXT CHECK (time_confidence IN ('exif', 'inferred', 'unknown')),
+            latitude DOUBLE PRECISION,
+            longitude DOUBLE PRECISION,
+            source TEXT,
+            milestone_id INTEGER REFERENCES milestones(id)
+        )
+        """
+    )
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS asset_persons (
+            asset_path TEXT REFERENCES assets(path),
+            person_id INTEGER REFERENCES persons(id),
+            PRIMARY KEY (asset_path, person_id)
+        )
+        """
+    )
+    cursor.execute(
+        """
         CREATE TABLE IF NOT EXISTS life_events (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
             title TEXT NOT NULL,
             category TEXT NOT NULL,
             event_date TEXT NOT NULL,
@@ -92,21 +219,117 @@ def init_db():
             insight TEXT,
             place_name TEXT
         )
-    """)
-
-    cursor.execute("""
+        """
+    )
+    cursor.execute(
+        """
         CREATE TABLE IF NOT EXISTS event_persons (
-            event_id INTEGER,
-            person_id INTEGER,
-            PRIMARY KEY (event_id, person_id),
-            FOREIGN KEY (event_id) REFERENCES life_events(id),
-            FOREIGN KEY (person_id) REFERENCES persons(id)
+            event_id INTEGER REFERENCES life_events(id),
+            person_id INTEGER REFERENCES persons(id),
+            PRIMARY KEY (event_id, person_id)
         )
-    """)
+        """
+    )
 
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS star_positions (
+            node_key TEXT PRIMARY KEY,
+            x DOUBLE PRECISION NOT NULL,
+            y DOUBLE PRECISION NOT NULL
+        )
+        """
+    )
+
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+            username TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL
+        )
+        """
+    )
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS sessions (
+            token TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id)
+        )
+        """
+    )
+    for table in ("user_profile", "milestones", "persons", "assets", "life_events", "star_positions"):
+        ensure_column(cursor, table, "user_id", "INTEGER")
+    ensure_column(cursor, "users", "is_admin", "BOOLEAN NOT NULL DEFAULT FALSE")
+    ensure_column(cursor, "assets", "object_key", "TEXT")
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS roles (
+            id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+            code TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL
+        )
+        """
+    )
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS permissions (
+            id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+            code TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL
+        )
+        """
+    )
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS role_permissions (
+            role_id INTEGER NOT NULL REFERENCES roles(id),
+            permission_id INTEGER NOT NULL REFERENCES permissions(id),
+            PRIMARY KEY (role_id, permission_id)
+        )
+        """
+    )
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_roles (
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            role_id INTEGER NOT NULL REFERENCES roles(id),
+            PRIMARY KEY (user_id, role_id)
+        )
+        """
+    )
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS shares (
+            id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+            owner_id INTEGER NOT NULL REFERENCES users(id),
+            token TEXT NOT NULL UNIQUE,
+            visibility TEXT NOT NULL CHECK (visibility IN ('person', 'public')),
+            recipient_id INTEGER REFERENCES users(id),
+            start_date TEXT,
+            end_date TEXT
+        )
+        """
+    )
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS friendships (
+            id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+            requester_id INTEGER NOT NULL REFERENCES users(id),
+            addressee_id INTEGER NOT NULL REFERENCES users(id),
+            status TEXT NOT NULL CHECK (status IN ('pending', 'accepted')),
+            UNIQUE (requester_id, addressee_id)
+        )
+        """
+    )
+
+    from backend.vectors import ensure_vector_store
+    ensure_vector_store(cursor)
+    migrate_sqlite_if_empty(conn)
     conn.commit()
     conn.close()
 
+
 if __name__ == "__main__":
     init_db()
-    print("Database initialized successfully with expanded life trajectory schema.")
+    print("PostgreSQL schema is ready.")

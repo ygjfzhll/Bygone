@@ -44,8 +44,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const folderPathInput = document.getElementById('folderPathInput');
   const scanBtn = document.getElementById('scanBtn');
+  const uploadOssBtn = document.getElementById('uploadOssBtn');
   const scanStatus = document.getElementById('scanStatus');
   const timelineContainer = document.getElementById('timelineContainer');
+  let editingMilestoneId = null;
+  let editingPersonId = null;
+  let editingEventId = null;
+  let starLayoutMemory = {};
 
   // Starry Canvas
   const canvas = document.getElementById('starryCanvas');
@@ -54,10 +59,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Drawn birth symbol only. Not a photograph of the user.
   let skyTime = 0;
+  let skyField = null;
   let skyLoopId = 0;
   let skyHasBirth = false;
+  let skyAlive = false;
   let skyDrag = null;
   let skyLayout = null;
+  let lifeSamples = [];
   let suppressStarClick = false;
 
   let allPersons = [];
@@ -135,14 +143,102 @@ document.addEventListener('DOMContentLoaded', () => {
     return date.getFullYear() + '-' + month + '-' + day;
   }
 
+  const accountForm = document.getElementById('accountForm');
+  const registerBtn = document.getElementById('registerBtn');
+  const logoutBtn = document.getElementById('logoutBtn');
+  async function submitAccount(path) {
+    const status = document.getElementById('accountStatus');
+    const username = document.getElementById('accountName').value.trim();
+    const password = document.getElementById('accountPassword').value;
+    try {
+      const res = await fetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: username, password: password })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        status.textContent = data.detail || '没有进入';
+        return;
+      }
+      status.textContent = '正在进入…';
+      await loadAllData();
+      if (document.getElementById('accountGate') && !document.getElementById('accountGate').hidden) {
+        status.textContent = '登录后没有进入，请再试一次';
+      }
+    } catch (error) {
+      status.textContent = '登录失败：' + error.message;
+    }
+  }
+  if (accountForm) accountForm.addEventListener('submit', (event) => { event.preventDefault(); submitAccount('/api/login'); });
+  if (registerBtn) registerBtn.addEventListener('click', () => submitAccount('/api/register'));
+  if (logoutBtn) logoutBtn.addEventListener('click', async () => { await fetch('/api/logout', { method: 'POST' }); location.reload(); });
+
   function resizeCanvas() {
     renderStarrySky(latestProfile, latestMilestones, latestEvents, latestAssets);
   }
   window.addEventListener('resize', resizeCanvas);
   resizeCanvas();
 
+  async function showShared(token) {
+    const gate = document.getElementById('accountGate');
+    const banner = document.getElementById('shareBanner');
+    const res = await fetch('/api/shared/' + encodeURIComponent(token));
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      if (gate) { gate.hidden = false; gate.style.display = 'flex'; }
+      const status = document.getElementById('accountStatus');
+      if (status) status.textContent = data.detail || '请用被分享的账号登录后再看';
+      return;
+    }
+    if (!res.ok) {
+      if (banner) {
+        banner.hidden = false;
+        banner.textContent = data.detail || '这份分享不存在或已取消';
+      }
+      return;
+    }
+    if (gate) { gate.hidden = true; gate.style.display = 'none'; }
+    const edit = document.getElementById('editProfileBtn');
+    const logout = document.getElementById('logoutBtn');
+    const search = document.getElementById('searchForm');
+    if (edit) edit.hidden = true;
+    if (logout) logout.hidden = true;
+    if (search) search.hidden = true;
+    if (banner) {
+      const range = data.start_date || data.end_date ? (data.start_date || '起始') + ' ~ ' + (data.end_date || '现在') : '全部轨迹';
+      banner.hidden = false;
+      banner.textContent = '正在查看 ' + (data.owner_name || '某人') + ' 分享的轨迹（' + range + '）。只能看，不能改。';
+    }
+    renderStarrySky(data.profile, data.milestones, data.events, []);
+  }
+
   async function loadAllData() {
     try {
+      const shareToken = new URLSearchParams(location.search).get('share');
+      if (shareToken) {
+        await showShared(shareToken);
+        return;
+      }
+      const meRes = await fetch('/api/me');
+      const me = await meRes.json();
+      const gate = document.getElementById('accountGate');
+      if (!me) {
+        if (gate) {
+          gate.hidden = false;
+          gate.style.display = 'flex';
+        }
+        return;
+      }
+      if (gate) {
+        gate.hidden = true;
+        gate.style.display = 'none';
+      }
+      const status = document.getElementById('accountStatus');
+      if (status) status.textContent = '';
+      const adminPanel = document.getElementById('adminPanel');
+      if (adminPanel) adminPanel.hidden = !me.is_admin;
+      if (me.is_admin) loadUsers();
       // 1. Load Profile
       const pRes = await fetch('/api/profile');
       const profile = await pRes.json();
@@ -188,6 +284,26 @@ document.addEventListener('DOMContentLoaded', () => {
       const mapData = await mapRes.json();
       renderMap(mapData);
 
+      const starRes = await fetch('/api/stars');
+      starLayoutMemory = await starRes.json();
+      if (!starLayoutMemory || Array.isArray(starLayoutMemory)) starLayoutMemory = {};
+      try {
+        const local = JSON.parse(localStorage.getItem('bygone-star-layout') || '{}');
+        const keys = Object.keys(local || {});
+        if (keys.length && Object.keys(starLayoutMemory).length === 0) {
+          for (const key of keys) {
+            if (!local[key] || !Number.isFinite(local[key].x)) continue;
+            starLayoutMemory[key] = local[key];
+            await fetch('/api/stars', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ key: key, x: local[key].x, y: local[key].y })
+            });
+          }
+          localStorage.removeItem('bygone-star-layout');
+        }
+      } catch (error) {}
+
       // 7. Render the time-axis constellation
       renderStarrySky(profile, milestones, lifeEvents, assets);
 
@@ -227,8 +343,8 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     try {
-      const res = await fetch('/api/milestones', {
-        method: 'POST',
+      const res = await fetch(editingMilestoneId ? '/api/milestones/' + editingMilestoneId : '/api/milestones', {
+        method: editingMilestoneId ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           title: milestoneTitle.value,
@@ -243,6 +359,8 @@ document.addEventListener('DOMContentLoaded', () => {
         milestoneStart.value = '';
         milestoneEnd.value = '';
         milestoneDesc.value = '';
+        editingMilestoneId = null;
+        addMilestoneBtn.textContent = '添加阶段';
         loadAllData();
       }
     } catch (err) {
@@ -255,11 +373,13 @@ document.addEventListener('DOMContentLoaded', () => {
       milestonesList.innerHTML = '<span style="color: var(--text-secondary);">暂无设定的人生成长阶段。</span>';
       return;
     }
-    let html = '<strong>已设定的生命里程碑：</strong><div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px;">';
+    let html = '<strong>已设定的生命里程碑：</strong>';
     milestones.forEach(m => {
-      html += `<span class="tag-pill">📌 [${m.category}] ${m.title} (${m.start_date} ~ ${m.end_date || '至今'})</span>`;
+      html += `<div class="event-row"><div><span class="tag-pill">${escapeHtml(m.title)}</span>
+        <div class="event-meta">${escapeHtml(m.start_date)} ~ ${escapeHtml(m.end_date || '至今')}${m.description ? ' · ' + escapeHtml(m.description) : ''}</div></div>
+        <div class="row-actions"><button type="button" data-edit-milestone="${m.id}">修改</button>
+        <button type="button" data-delete-milestone="${m.id}">删除</button></div></div>`;
     });
-    html += '</div>';
     milestonesList.innerHTML = html;
   }
 
@@ -270,8 +390,8 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     try {
-      const res = await fetch('/api/persons', {
-        method: 'POST',
+      const res = await fetch(editingPersonId ? '/api/persons/' + editingPersonId : '/api/persons', {
+        method: editingPersonId ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: personName.value,
@@ -282,6 +402,8 @@ document.addEventListener('DOMContentLoaded', () => {
       if (res.ok) {
         personName.value = '';
         personNotes.value = '';
+        editingPersonId = null;
+        addPersonBtn.textContent = '添加';
         loadAllData();
       }
     } catch (err) {
@@ -295,11 +417,13 @@ document.addEventListener('DOMContentLoaded', () => {
       renderEventPersonChoices([]);
       return;
     }
-    let html = '<strong>同行的亲友网络：</strong><div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px;">';
+    let html = '<strong>同行的亲友网络：</strong>';
     persons.forEach(p => {
-      html += `<span class="tag-pill">👤 ${p.name} (${p.relation_type})${p.notes ? ' - ' + p.notes : ''}</span>`;
+      html += `<div class="event-row"><div><strong>${escapeHtml(p.name)}</strong> <span class="tag-pill">${escapeHtml(p.relation_type)}</span>
+        <div class="event-meta">${escapeHtml(p.notes || '')}</div></div>
+        <div class="row-actions"><button type="button" data-edit-person="${p.id}">修改</button>
+        <button type="button" data-delete-person="${p.id}">删除</button></div></div>`;
     });
-    html += '</div>';
     personsList.innerHTML = html;
     renderEventPersonChoices(persons);
   }
@@ -331,7 +455,8 @@ document.addEventListener('DOMContentLoaded', () => {
           <span class="tag-pill">${escapeHtml(CATEGORY_LABELS[event.category] || event.category)}</span>
           <div class="event-meta">${range} · 心情${emotion === '未记录' ? '未记录' : '：' + escapeHtml(emotion)}${people ? ' · ' + people : ''}</div>
         </div>
-        <button type="button" data-delete-event="${event.id}">撤回</button>
+        <div class="row-actions"><button type="button" data-edit-event="${event.id}">修改</button>
+        <button type="button" data-delete-event="${event.id}">撤回</button></div>
       </div>`;
     }).join('');
   }
@@ -343,8 +468,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const personIds = [...eventPersonChoices.querySelectorAll('input:checked')].map((input) => parseInt(input.value, 10));
     try {
-      const res = await fetch('/api/events', {
-        method: 'POST',
+      const res = await fetch(editingEventId ? '/api/events/' + editingEventId : '/api/events', {
+        method: editingEventId ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           title: eventTitle.value.trim(),
@@ -370,7 +495,9 @@ document.addEventListener('DOMContentLoaded', () => {
       eventInsight.value = '';
       eventPlace.value = '';
       eventEmotion.value = 'unspecified';
-      eventStatus.textContent = '已放到星空上。';
+      eventStatus.textContent = editingEventId ? '已改好。' : '已放到星空上。';
+      editingEventId = null;
+      addEventBtn.textContent = '放到星空上';
       if (data.id) selectedStarKey = 'event-' + data.id;
       loadAllData();
     } catch (err) {
@@ -424,6 +551,27 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
+  if (uploadOssBtn) {
+    uploadOssBtn.addEventListener('click', async () => {
+      scanStatus.textContent = '正在把已扫描的文件上传到 OSS，原文件仍留在本机…';
+      uploadOssBtn.disabled = true;
+      try {
+        const res = await fetch('/api/upload-oss', { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          scanStatus.textContent = data.detail || '上传失败';
+          return;
+        }
+        const problem = (data.errors || [])[0];
+        scanStatus.textContent = '已上传 ' + data.uploaded + ' 个，跳过 ' + data.skipped + ' 个。' + (problem ? ' 失败：' + problem : '');
+      } catch (error) {
+        scanStatus.textContent = '上传失败：' + error.message;
+      } finally {
+        uploadOssBtn.disabled = false;
+      }
+    });
+  }
+
   function renderTimeline(assets) {
     if (!assets || assets.length === 0) {
       timelineContainer.innerHTML = '<p style="color: var(--text-secondary);">暂无媒体记忆记录。</p>';
@@ -448,7 +596,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     sortedDates.forEach(date => {
       html += `<div class="timeline-day">`;
-      html += `<div class="timeline-date-header">📅 ${date} (${grouped[date].length} 个文件)</div>`;
+      const confidences = grouped[date].map((item) => item.time_confidence);
+      let dateLabel = date;
+      if (date === '未知日期' || confidences.every((item) => item === 'unknown')) dateLabel = '未知时间，不是确切的一天';
+      else if (confidences.some((item) => item !== 'exif')) dateLabel = date + ' · 含推测或未知时间，不能当成事实';
+      html += `<div class="timeline-date-header">${escapeHtml(dateLabel)}（${grouped[date].length} 个文件）</div>`;
       html += `<div class="assets-grid">`;
 
       grouped[date].forEach(asset => {
@@ -462,7 +614,7 @@ document.addEventListener('DOMContentLoaded', () => {
         let personsHtml = '<div style="margin-top: 4px;"><strong>关联人物:</strong> ';
         if (asset.persons && asset.persons.length > 0) {
           asset.persons.forEach(pr => {
-            personsHtml += `<span class="tag-pill">${pr.name} (${pr.relation_type})</span>`;
+            personsHtml += `<span class="tag-pill">${escapeHtml(pr.name)} (${escapeHtml(pr.relation_type)}) <button type="button" data-unlink-person="${pr.id}" data-asset="${encodeURIComponent(asset.path)}">去掉</button></span>`;
           });
         } else {
           personsHtml += '<span style="color: #999;">无</span>';
@@ -476,14 +628,18 @@ document.addEventListener('DOMContentLoaded', () => {
           personSelectHtml += `<option value="${p.id}">${p.name} (${p.relation_type})</option>`;
         });
         personSelectHtml += `</select>
-          <button onclick="linkPersonToAsset('${asset.path.replace(/'/g, "\\'")}', 'select-person-${btoa(asset.path).replace(/[^a-zA-Z0-9]/g, '')}')" style="font-size: 11px; padding: 2px 8px; background: var(--accent-color); color: #0f172a; border: none; border-radius: 4px; cursor: pointer; font-weight: 600;">关联</button>
+          <button type="button" data-link-asset="${encodeURIComponent(asset.path)}" style="font-size: 11px; padding: 2px 8px;">关联</button>
         </div>`;
+        const stageOptions = (latestMilestones || []).map((item) => `<option value="${item.id}" ${String(asset.milestone_id) === String(item.id) ? 'selected' : ''}>${escapeHtml(item.title)}</option>`).join('');
+        personSelectHtml += `<div class="row-actions"><select data-stage-for="${encodeURIComponent(asset.path)}"><option value="">归入多年阶段</option>${stageOptions}</select>
+          <button type="button" data-remove-asset="${encodeURIComponent(asset.path)}">从记录移除</button></div>`;
 
         html += `
           <div class="asset-card">
             <div class="asset-info">
               <div><strong>类型:</strong> ${asset.file_type}</div>
-              <div><strong>拍摄时间:</strong> ${asset.shooting_time || '无'}</div>
+              <div><strong>时间:</strong> ${asset.time_confidence === 'unknown' ? '未知，不是确切日期' : escapeHtml(asset.shooting_time || '无')}</div>
+              <div><strong>阶段:</strong> ${escapeHtml(asset.milestone_title || '未归入')}</div>
               <div><span class="badge ${confidenceClass}">${confidenceText}</span></div>
               ${personsHtml}
               ${personSelectHtml}
@@ -682,7 +838,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const detail = document.getElementById('starDetail');
     if (!detail) return;
     if (!node) {
-      detail.innerHTML = '<span class="hint">拖动时出生和经历的日期先不动，底部时间轴跟着走。松手后才保存到落下的位置。灰色小星不能拖。</span>';
+      detail.innerHTML = '<span class="hint">星星可以拖到任意位置，已填写的内容不会变。下方只标出星空里已有的日期。</span>';
       return;
     }
     const people = (node.detail.people || []).map((person) => (
@@ -705,6 +861,82 @@ document.addEventListener('DOMContentLoaded', () => {
     detail.innerHTML = lines.join('');
   }
 
+
+  function drawMagicSky(width, height) {
+    const washA = ctx.createRadialGradient(width * 0.18, height * 0.22, 20, width * 0.2, height * 0.3, width * 0.62);
+    washA.addColorStop(0, 'rgba(109, 76, 186, 0.34)');
+    washA.addColorStop(0.55, 'rgba(37, 64, 130, 0.12)');
+    washA.addColorStop(1, 'rgba(11, 15, 25, 0)');
+    ctx.fillStyle = washA;
+    ctx.fillRect(0, 0, width, height);
+    const washB = ctx.createRadialGradient(width * 0.82, height * 0.78, 10, width * 0.78, height * 0.8, width * 0.4);
+    washB.addColorStop(0, 'rgba(180, 92, 150, 0.16)');
+    washB.addColorStop(1, 'rgba(11, 15, 25, 0)');
+    ctx.fillStyle = washB;
+    ctx.fillRect(0, 0, width, height);
+
+    const moonX = width * 0.84;
+    const moonY = Math.max(78, height * 0.16);
+    const moonR = Math.max(26, Math.min(40, width * 0.028));
+    const glow = ctx.createRadialGradient(moonX, moonY, moonR * 0.2, moonX, moonY, moonR * 4.2);
+    glow.addColorStop(0, 'rgba(255, 236, 196, 0.34)');
+    glow.addColorStop(0.45, 'rgba(255, 214, 150, 0.08)');
+    glow.addColorStop(1, 'rgba(255, 214, 150, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(moonX, moonY, moonR * 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.save();
+    ctx.fillStyle = '#f7efd2';
+    ctx.beginPath();
+    ctx.arc(moonX, moonY, moonR, 0, Math.PI * 2);
+    ctx.arc(moonX + moonR * 0.46, moonY - moonR * 0.08, moonR * 0.84, 0, Math.PI * 2, true);
+    ctx.fill('evenodd');
+    ctx.restore();
+
+    if (!skyField || skyField.width !== width || skyField.height !== height) {
+      const stars = [];
+      for (let i = 0; i < 160; i++) {
+        const n = i + 1;
+        stars.push({
+          x: ((Math.sin(n * 12.9898) * 43758.5453) % 1 + 1) % 1,
+          y: ((Math.cos(n * 78.233) * 24634.6345) % 1 + 1) % 1,
+          r: i % 17 === 0 ? 2.1 : i % 5 === 0 ? 1.25 : 0.65,
+          phase: (i * 1.37) % (Math.PI * 2),
+          speed: 1.1 + (i % 7) * 0.38,
+          spark: i % 17 === 0
+        });
+      }
+      skyField = { width: width, height: height, stars: stars };
+    }
+
+    const t = (skyTime || 0) / 1000;
+    skyField.stars.forEach((star) => {
+      const tw = 0.15 + 0.85 * Math.pow(0.5 + 0.5 * Math.sin(t * star.speed + star.phase), 1.6);
+      const x = star.x * width;
+      const y = star.y * height;
+      ctx.save();
+      ctx.globalAlpha = tw;
+      ctx.fillStyle = star.spark ? '#fff4c8' : '#f8fafc';
+      ctx.beginPath();
+      ctx.arc(x, y, star.r, 0, Math.PI * 2);
+      ctx.fill();
+      if (star.spark) {
+        ctx.strokeStyle = 'rgba(255, 244, 214, ' + (0.25 + tw * 0.55) + ')';
+        ctx.lineWidth = 0.7;
+        const arm = 3 + tw * 5;
+        ctx.beginPath();
+        ctx.moveTo(x - arm, y);
+        ctx.lineTo(x + arm, y);
+        ctx.moveTo(x, y - arm);
+        ctx.lineTo(x, y + arm);
+        ctx.stroke();
+      }
+      ctx.restore();
+    });
+    ctx.globalAlpha = 1;
+  }
+
   function renderStarrySky(profile, milestones, lifeEvents, assets, options) {
     options = options || {};
     latestProfile = profile || null;
@@ -724,18 +956,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
-
-    ctx.fillStyle = '#ffffff';
-    for (let i = 0; i < 80; i++) {
-      const x = (Math.sin(i * 12.9898) * 0.5 + 0.5) * width;
-      const y = (Math.cos(i * 78.233) * 0.5 + 0.5) * (height - 36);
-      const radius = i % 5 === 0 ? 1.3 : 0.7;
-      ctx.globalAlpha = 0.22 + (i % 7) * 0.07;
-      ctx.beginPath();
-      ctx.arc(x, y, radius, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
+    drawMagicSky(width, height);
 
     const nodes = buildStarEvents(profile, milestones, lifeEvents, assets);
     starNodes = [];
@@ -745,88 +966,59 @@ document.addEventListener('DOMContentLoaded', () => {
       ctx.textAlign = 'center';
       ctx.fillText('先写下出生日期或一段经历，星星会按真实时间出现。', width / 2, height / 2);
       skyHasBirth = false;
-      if (!options.live) renderStarDetail(null);
+      skyAlive = true;
+      if (!options.live) {
+        renderStarDetail(null);
+        if (!skyLoopId) skyLoopId = requestAnimationFrame(tickSky);
+      }
       return;
     }
 
     const dayMs = 86400000;
-    const times = nodes.map((node) => node.date.getTime());
-    let dataStart = Math.min.apply(null, times);
-    let dataEnd = Math.max.apply(null, times);
-    if (dataEnd <= dataStart) dataEnd = dataStart + dayMs * 30;
-    const dataSpan = Math.max(dataEnd - dataStart, dayMs * 18);
-    const fittedPad = dataSpan * 0.22;
-    let start = dataStart - fittedPad;
-    let end = dataEnd + fittedPad;
-    if (skyDrag && skyDrag.view) {
-      start = skyDrag.view.start;
-      end = skyDrag.view.end;
-    }
+    const realTimes = nodes.map((node) => node.date.getTime());
+    const dataStart = Math.min.apply(null, realTimes);
+    const dataEnd = Math.max.apply(null, realTimes);
+    const dataSpan = Math.max(dataEnd - dataStart, dayMs);
+    const fittedPad = dataSpan * 0.08;
+    const start = dataStart - fittedPad;
+    const end = dataEnd + fittedPad;
     const span = Math.max(dayMs, end - start);
-    let axisStart = start;
-    let axisEnd = end;
-    if (skyDrag && skyDrag.axis) {
-      axisStart = skyDrag.axis.start;
-      axisEnd = skyDrag.axis.end;
-    }
-    const axisSpan = Math.max(dayMs, axisEnd - axisStart);
 
     const caption = document.querySelector('.sky-caption');
     const header = document.querySelector('header');
     const captionSpace = (caption ? caption.offsetHeight : 132) + 52;
     const headerSpace = (header ? header.offsetHeight : 72) + 16;
-    const padX = Math.max(92, Math.min(140, width * 0.1));
+    const padX = Math.max(72, Math.min(120, width * 0.08));
     const axisY = Math.max(height * 0.58, height - captionSpace);
     const usableWidth = Math.max(1, width - padX * 2);
-    const skyTop = headerSpace + 20;
-    const skyBottom = Math.max(skyTop + 150, axisY - 64);
-    const midY = (skyTop + skyBottom) / 2;
-    const rise = Math.max(64, Math.min(150, (skyBottom - skyTop) * 0.38));
+    const skyTop = headerSpace + 8;
+    const skyBottom = Math.max(skyTop + 120, axisY - 36);
+    skyLayout = { width: width, height: height, padX: padX, axisY: axisY };
 
-    const timeRatio = (time) => Math.min(1, Math.max(0, (time - start) / span));
-    const xAt = (time) => padX + timeRatio(time) * usableWidth;
-    const yAt = (time) => {
-      const ratio = timeRatio(time);
-      const eased = ratio * 0.84 + (1 - Math.cos(ratio * Math.PI)) * 0.08;
-      return midY + rise / 2 - eased * rise;
+    const timeRatio = (time) => (time - start) / span;
+    const defaultSpot = (time, index) => {
+      const ratio = Math.min(1, Math.max(0, timeRatio(time)));
+      return {
+        x: padX + ratio * usableWidth,
+        y: skyTop + (skyBottom - skyTop) * (0.42 + Math.sin(ratio * Math.PI + index) * 0.12)
+      };
     };
-    const axisRatio = (time) => Math.min(1, Math.max(0, (time - axisStart) / axisSpan));
-    const xAtAxis = (time) => padX + axisRatio(time) * usableWidth;
-    skyLayout = { padX: padX, plotRight: padX + usableWidth, axisY: axisY, start: start, end: end, span: span };
-
-    const placed = nodes.map((node) => ({
-      node,
-      ratio: timeRatio(node.date.getTime()),
-      x: xAt(node.date.getTime()),
-      y: yAt(node.date.getTime())
-    }));
-
-    const spreadGroup = (group) => {
-      if (group.length < 2) return;
-      const mid = (group.length - 1) / 2;
-      group.forEach((point, index) => {
-        point.y = Math.max(skyTop, Math.min(skyBottom, point.y + (index - mid) * 28));
-      });
-    };
-    let group = [];
-    placed.forEach((point) => {
-      if (!group.length || Math.abs(point.x - group[group.length - 1].x) < 36) group.push(point);
-      else {
-        spreadGroup(group);
-        group = [point];
+    const saved = loadStarLayout();
+    const placed = nodes.map((node, index) => {
+      const spot = defaultSpot(node.date.getTime(), index);
+      let x = spot.x;
+      let y = spot.y;
+      const kept = saved[node.key];
+      if (kept && Number.isFinite(kept.x) && Number.isFinite(kept.y)) {
+        x = kept.x * width;
+        y = kept.y * height;
       }
+      if (skyDrag && skyDrag.key === node.key && skyDrag.x != null) {
+        x = skyDrag.x;
+        y = skyDrag.y;
+      }
+      return { node, x: x, y: y };
     });
-    spreadGroup(group);
-
-    if (skyDrag && skyDrag.pointerX != null) {
-      const active = placed.filter((point) => point.node.key === skyDrag.key)[0];
-      if (active) {
-        active.x = skyDrag.pointerX;
-        const ratio = Math.min(1, Math.max(0, (skyDrag.previewTime - axisStart) / axisSpan));
-        const eased = ratio * 0.84 + (1 - Math.cos(ratio * Math.PI)) * 0.08;
-        active.y = midY + rise / 2 - eased * rise;
-      }
-    }
 
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
     ctx.lineWidth = 1;
@@ -836,123 +1028,123 @@ document.addEventListener('DOMContentLoaded', () => {
     ctx.stroke();
 
     const ticks = [];
-    const pushTick = (time, label) => {
-      if (time < axisStart - dayMs || time > axisEnd + dayMs) return;
-      ticks.push({ time: time, label: label });
-    };
-    if (axisSpan <= dayMs * 80) {
-      const step = axisSpan <= dayMs * 24 ? 3 : axisSpan <= dayMs * 45 ? 5 : 10;
-      const first = new Date(axisStart);
-      first.setHours(0, 0, 0, 0);
-      let yearShown = false;
-      for (let time = first.getTime(); time <= axisEnd + dayMs * 0.2; time += step * dayMs) {
-        const date = new Date(time);
-        const month = String(date.getMonth() + 1).padStart(2, '0');
-        const day = String(date.getDate()).padStart(2, '0');
-        const label = yearShown ? (month + '-' + day) : (date.getFullYear() + '-' + month + '-' + day);
-        yearShown = true;
-        pushTick(time, label);
-      }
-    } else if (axisSpan <= dayMs * 800) {
-      let year = new Date(axisStart).getFullYear();
-      let month = new Date(axisStart).getMonth();
-      while (new Date(year, month, 1).getTime() <= axisEnd) {
-        const date = new Date(year, month, 1);
-        const label = month === 0 ? String(year) : (year + '-' + String(month + 1).padStart(2, '0'));
-        pushTick(date.getTime(), label);
-        month += 1;
-        if (month > 11) {
-          month = 0;
-          year += 1;
-        }
-      }
-    } else {
-      const firstYear = new Date(axisStart).getFullYear();
-      const lastYear = new Date(axisEnd).getFullYear();
-      const step = Math.max(1, Math.ceil(Math.max(1, lastYear - firstYear) / 8));
-      for (let year = firstYear; year <= lastYear; year += step) {
-        pushTick(new Date(year, 0, 1).getTime(), String(year));
-      }
-    }
+    const seenLabels = {};
+    nodes.forEach((node) => {
+      const label = formatLifeDate(node.date);
+      if (seenLabels[label]) return;
+      seenLabels[label] = true;
+      const ratio = Math.min(1, Math.max(0, timeRatio(node.date.getTime())));
+      ticks.push({ x: padX + ratio * usableWidth, label: label });
+    });
+    ticks.sort((a, b) => a.x - b.x);
 
     ctx.fillStyle = '#94a3b8';
     ctx.font = '11px sans-serif';
     ctx.textAlign = 'center';
-    let lastTickX = -999;
+    ctx.textBaseline = 'top';
+    const rows = [];
     ticks.forEach((tick) => {
-      const x = xAtAxis(tick.time);
-      if (x < padX - 4 || x > width - padX + 4 || x - lastTickX < 56) return;
-      lastTickX = x;
-      ctx.fillText(tick.label, x, axisY + 18);
+      const widthOf = ctx.measureText(tick.label).width + 12;
+      let row = 0;
+      while (rows[row] && Math.abs(tick.x - rows[row]) < widthOf) row += 1;
+      if (row > 1) return;
+      rows[row] = tick.x;
+      ctx.fillText(tick.label, tick.x, axisY + 8 + row * 14);
       ctx.beginPath();
-      ctx.moveTo(x, axisY - 4);
-      ctx.lineTo(x, axisY + 4);
+      ctx.moveTo(tick.x, axisY - 4);
+      ctx.lineTo(tick.x, axisY + 4);
       ctx.stroke();
     });
 
-    function traceLifePath(points) {
-      ctx.beginPath();
-      ctx.moveTo(points[0].x, points[0].y);
-      if (points.length === 2) {
-        const dx = points[1].x - points[0].x;
-        const dy = points[1].y - points[0].y;
-        ctx.quadraticCurveTo(points[0].x + dx * 0.45, points[0].y + dy * 0.18, points[1].x, points[1].y);
-        return;
-      }
+    function lifePoint(p0, p1, p2, p3, t) {
+      const t2 = t * t;
+      const t3 = t2 * t;
+      return {
+        x: 0.5 * ((2 * p1.x) + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
+        y: 0.5 * ((2 * p1.y) + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3)
+      };
+    }
+
+    function buildLifeSamples(points) {
+      const samples = [{ x: points[0].x, y: points[0].y, segment: 0 }];
+      const segSteps = 26;
       for (let i = 0; i < points.length - 1; i++) {
         const p0 = points[Math.max(0, i - 1)];
         const p1 = points[i];
         const p2 = points[i + 1];
         const p3 = points[Math.min(points.length - 1, i + 2)];
-        ctx.bezierCurveTo(
-          p1.x + (p2.x - p0.x) / 6,
-          p1.y + (p2.y - p0.y) / 6,
-          p2.x - (p3.x - p1.x) / 6,
-          p2.y - (p3.y - p1.y) / 6,
-          p2.x,
-          p2.y
-        );
+        const chord = Math.max(1, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+        const nx = -(p2.y - p1.y) / chord;
+        const ny = (p2.x - p1.x) / chord;
+        const years = Math.abs(p2.node.date - p1.node.date) / (365.25 * 86400000);
+        const waves = years >= 5 ? 3 : 2;
+        const amp = Math.min(22, 10 + chord * 0.03);
+        for (let step = 1; step <= segSteps; step++) {
+          const t = step / segSteps;
+          const spot = lifePoint(p0, p1, p2, p3, t);
+          const wave = Math.sin(Math.PI * waves * t) * amp;
+          samples.push({ x: spot.x + nx * wave, y: spot.y + ny * wave, segment: i });
+        }
       }
+      let total = 0;
+      samples[0].dist = 0;
+      for (let i = 1; i < samples.length; i++) {
+        total += Math.hypot(samples[i].x - samples[i - 1].x, samples[i].y - samples[i - 1].y);
+        samples[i].dist = total;
+      }
+      samples.forEach((sample) => {
+        sample.u = total > 0 ? sample.dist / total : 0;
+      });
+      return samples;
+    }
+
+    function strokeLifeSamples(samples) {
+      ctx.beginPath();
+      ctx.moveTo(samples[0].x, samples[0].y);
+      for (let i = 1; i < samples.length - 1; i++) {
+        const xc = (samples[i].x + samples[i + 1].x) / 2;
+        const yc = (samples[i].y + samples[i + 1].y) / 2;
+        ctx.quadraticCurveTo(samples[i].x, samples[i].y, xc, yc);
+      }
+      const last = samples[samples.length - 1];
+      ctx.lineTo(last.x, last.y);
     }
 
     if (placed.length > 1) {
+      const ordered = placed.slice().sort((a, b) => a.node.date.getTime() - b.node.date.getTime());
+      const birthPoint = ordered.find((point) => point.node.type === 'birth');
+      const through = birthPoint
+        ? [birthPoint].concat(ordered.filter((point) => point !== birthPoint && point.node.date.getTime() >= birthPoint.node.date.getTime()))
+        : ordered;
+      const samples = buildLifeSamples(through);
+      lifeSamples = samples;
+      const head = ((skyTime || 0) % 5600) / 5600;
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.setLineDash([]);
-      traceLifePath(placed);
-      ctx.strokeStyle = 'rgba(251, 191, 36, 0.16)';
-      ctx.lineWidth = 6;
+      strokeLifeSamples(samples);
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.14)';
+      ctx.lineWidth = 8;
       ctx.stroke();
-      traceLifePath(placed);
-      ctx.strokeStyle = 'rgba(253, 230, 138, 0.88)';
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    if (skyDrag) {
-      const active = placed.filter((point) => point.node.key === skyDrag.key)[0];
-      if (active) {
-        ctx.save();
-        ctx.strokeStyle = 'rgba(248, 250, 252, 0.35)';
-        ctx.lineWidth = 1;
+      for (let i = 1; i < samples.length; i++) {
+        const from = samples[i - 1];
+        const to = samples[i];
+        const u = (from.u + to.u) / 2;
         ctx.beginPath();
-        ctx.moveTo(active.x, active.y);
-        ctx.lineTo(active.x, axisY);
+        ctx.moveTo(from.x, from.y);
+        ctx.lineTo(to.x, to.y);
+        ctx.strokeStyle = 'rgba(253, 230, 138, ' + (0.42 + u * 0.5).toFixed(3) + ')';
+        ctx.lineWidth = 1.15 + u * 1.7;
         ctx.stroke();
-        const label = formatLifeDate(new Date(skyDrag.previewTime || active.node.date));
-        ctx.font = '12px sans-serif';
-        const boxW = ctx.measureText(label).width + 18;
-        const boxX = Math.min(width - padX - boxW, Math.max(padX, active.x - boxW / 2));
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
-        ctx.fillRect(boxX, axisY + 8, boxW, 22);
-        ctx.fillStyle = '#f8fafc';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(label, boxX + boxW / 2, axisY + 19);
-        ctx.restore();
+        const behind = head - u;
+        if (behind >= 0 && behind < 0.16) {
+          const glow = 1 - behind / 0.16;
+          ctx.strokeStyle = 'rgba(255, 251, 235, ' + (0.2 + glow * 0.75).toFixed(3) + ')';
+          ctx.lineWidth = 1.8 + glow * 3.4 + u * 1.1;
+          ctx.stroke();
+        }
       }
+      ctx.restore();
     }
 
     const colors = {
@@ -1215,10 +1407,11 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     skyHasBirth = nodes.some((node) => node.type === 'birth');
+    skyAlive = true;
     if (!options.live) {
       renderStarDetail(nodes.find((node) => node.key === selectedStarKey) || null);
-      if (skyHasBirth && !skyLoopId) skyLoopId = requestAnimationFrame(tickSky);
-      if (!skyHasBirth && skyLoopId) {
+      if (skyAlive && !skyLoopId) skyLoopId = requestAnimationFrame(tickSky);
+      if (!skyAlive && skyLoopId) {
         cancelAnimationFrame(skyLoopId);
         skyLoopId = 0;
       }
@@ -1228,7 +1421,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function tickSky(now) {
     skyTime = now;
     renderStarrySky(latestProfile, latestMilestones, latestEvents, latestAssets, { live: true });
-    if (skyHasBirth) skyLoopId = requestAnimationFrame(tickSky);
+    if (skyAlive) skyLoopId = requestAnimationFrame(tickSky);
     else skyLoopId = 0;
   }
 
@@ -1265,59 +1458,23 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   function canDragStar(node) {
-    return node && (node.type === 'birth' || node.type === 'death' || node.type === 'event' || node.type === 'milestone');
+    return !!node;
   }
 
-  function applyStarDate(key, date) {
-    const value = formatLifeDate(date);
-    if ((key === 'birth' || key === 'death') && latestProfile) {
-      if (key === 'birth') latestProfile.birth_date = value;
-      else latestProfile.death_date = value;
-    } else if (key.indexOf('event-') === 0) {
-      const found = (latestEvents || []).find((item) => item.id === Number(key.slice(6)));
-      if (found) found.event_date = value;
-    } else if (key.indexOf('milestone-') === 0) {
-      const found = (latestMilestones || []).find((item) => item.id === Number(key.slice(10)));
-      if (found) found.start_date = value;
-    }
-    return value;
+  function loadStarLayout() {
+    return starLayoutMemory || {};
   }
 
-  async function persistStarDate(key) {
-    if ((key === 'birth' || key === 'death') && latestProfile) {
-      await fetch('/api/profile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: latestProfile.name || '',
-          birth_date: latestProfile.birth_date || '',
-          birth_place: latestProfile.birth_place || '',
-          birth_lat: latestProfile.birth_lat ?? null,
-          birth_lon: latestProfile.birth_lon ?? null,
-          death_date: latestProfile.death_date || null
-        })
-      });
-      if (key === 'birth') profileBirthDate.value = latestProfile.birth_date || '';
-      if (key === 'death') profileDeathDate.value = latestProfile.death_date || '';
-      renderUserChip(latestProfile);
-    } else if (key.indexOf('event-') === 0) {
-      const found = (latestEvents || []).find((item) => item.id === Number(key.slice(6)));
-      if (!found) return;
-      await fetch('/api/events/' + found.id, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ event_date: found.event_date })
-      });
-    } else if (key.indexOf('milestone-') === 0) {
-      const found = (latestMilestones || []).find((item) => item.id === Number(key.slice(10)));
-      if (!found) return;
-      await fetch('/api/milestones/' + found.id, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ start_date: found.start_date })
-      });
-    }
-    loadAllData();
+  function saveStarLayout(key, x, y) {
+    const width = Math.max(1, skyLayout ? skyLayout.width : 1);
+    const height = Math.max(1, skyLayout ? skyLayout.height : 1);
+    const point = { x: x / width, y: y / height };
+    starLayoutMemory[key] = point;
+    fetch('/api/stars', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: key, x: point.x, y: point.y })
+    });
   }
 
   canvas.addEventListener('pointerdown', (event) => {
@@ -1337,12 +1494,10 @@ document.addEventListener('DOMContentLoaded', () => {
       key: hit.event.key,
       pointerId: event.pointerId,
       moved: false,
-      originX: mouseX,
-      originTime: hit.event.date.getTime(),
-      pointerX: mouseX,
-      previewTime: hit.event.date.getTime(),
-      view: { start: skyLayout.start, end: skyLayout.end },
-      axis: { start: skyLayout.start, end: skyLayout.end }
+      dx: mouseX - hit.x,
+      dy: mouseY - hit.y,
+      x: hit.x,
+      y: hit.y
     };
     canvas.setPointerCapture(event.pointerId);
     canvas.style.cursor = 'grabbing';
@@ -1354,21 +1509,14 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!skyDrag || event.pointerId !== skyDrag.pointerId || !skyLayout) return;
     const rect = canvas.getBoundingClientRect();
     const mouseX = event.clientX - rect.left;
-    if (Math.abs(mouseX - skyDrag.originX) > 3) skyDrag.moved = true;
+    const mouseY = event.clientY - rect.top;
+    const x = mouseX - skyDrag.dx;
+    const y = mouseY - skyDrag.dy;
+    if (Math.hypot(x - skyDrag.x, y - skyDrag.y) > 3) skyDrag.moved = true;
     if (!skyDrag.moved) return;
-    const x = Math.min(skyLayout.plotRight, Math.max(skyLayout.padX, mouseX));
-    const widthPx = Math.max(1, skyLayout.plotRight - skyLayout.padX);
-    const msPerPx = Math.max(1, skyDrag.view.end - skyDrag.view.start) / widthPx;
-    const pan = (x - skyDrag.originX) * msPerPx;
-    const previewTime = skyDrag.originTime + pan;
-    const dayMs = 86400000;
-    let axisStart = skyDrag.view.start;
-    let axisEnd = skyDrag.view.end;
-    if (previewTime < axisStart + dayMs) axisStart = previewTime - dayMs * 3;
-    if (previewTime > axisEnd - dayMs) axisEnd = previewTime + dayMs * 3;
-    skyDrag.axis = { start: axisStart, end: axisEnd };
-    skyDrag.pointerX = x;
-    skyDrag.previewTime = previewTime;
+    const margin = 28;
+    skyDrag.x = Math.min(skyLayout.width - margin, Math.max(margin, x));
+    skyDrag.y = Math.min(skyLayout.height - margin, Math.max(margin, y));
     renderStarrySky(latestProfile, latestMilestones, latestEvents, latestAssets, { live: true });
   });
 
@@ -1379,8 +1527,8 @@ document.addEventListener('DOMContentLoaded', () => {
     canvas.style.cursor = 'default';
     if (!drag.moved) return;
     suppressStarClick = true;
-    applyStarDate(drag.key, new Date(drag.previewTime));
-    persistStarDate(drag.key);
+    saveStarLayout(drag.key, drag.x, drag.y);
+    renderStarrySky(latestProfile, latestMilestones, latestEvents, latestAssets);
   });
 
   canvas.addEventListener('pointercancel', () => {
@@ -1404,7 +1552,237 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     selectedStarKey = hit ? hit.event.key : null;
     renderStarrySky(latestProfile, latestMilestones, latestEvents, latestAssets);
+    if (hit && !new URLSearchParams(location.search).get('share')) {
+      event.stopPropagation();
+      openStarEditor(hit.event);
+    }
   });
+
+
+  const lineMenu = document.getElementById('lineMenu');
+  const lineEditor = document.getElementById('lineEditor');
+  let lineEditId = null;
+
+  function placeNear(element, clientX, clientY) {
+    element.hidden = false;
+    const width = 240;
+    const left = Math.min(clientX + 8, window.innerWidth - width - 12);
+    const top = Math.min(clientY + 8, window.innerHeight - 220);
+    element.style.left = Math.max(8, left) + 'px';
+    element.style.top = Math.max(8, top) + 'px';
+  }
+
+  function hideLinePopups() {
+    if (lineMenu) lineMenu.hidden = true;
+    if (lineEditor) lineEditor.hidden = true;
+  }
+
+  function openLineEditor(mode, node, date, clientX, clientY) {
+    lineMenu.hidden = true;
+    lineEditId = mode === 'edit' && node && node.key.indexOf('event-') === 0 ? Number(node.key.slice(6)) : null;
+    document.getElementById('lineEditorTitle').textContent = lineEditId ? '编辑这段' : '新增一段';
+    document.getElementById('lineName').value = lineEditId ? (node.title || '') : '';
+    document.getElementById('lineDate').value = lineEditId ? formatLifeDate(node.date) : formatLifeDate(date);
+    const found = lineEditId ? (latestEvents || []).find((item) => item.id === lineEditId) : null;
+    document.getElementById('lineSummary').value = found ? (found.summary || '') : '';
+    document.getElementById('lineEditorStatus').textContent = '';
+    lineEditor.dataset.after = lineMenu.dataset.after || '';
+    lineEditor.dataset.before = lineMenu.dataset.before || '';
+    placeNear(lineEditor, clientX, clientY);
+    document.getElementById('lineName').focus();
+  }
+
+  canvas.addEventListener('contextmenu', (event) => {
+    if (new URLSearchParams(location.search).get('share')) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    let hitStar = null;
+    for (const node of starNodes) {
+      if (Math.hypot(node.x - x, node.y - y) <= node.radius) {
+        hitStar = node.event;
+        break;
+      }
+    }
+    if (hitStar) {
+      event.preventDefault();
+      const buttons = ['<button type="button" data-node-add="1">新增轨迹</button>'];
+      if (hitStar.type === 'event' || hitStar.type === 'milestone') {
+        buttons.push('<button type="button" data-node-delete="1">删除轨迹</button>');
+      }
+      lineMenu.innerHTML = buttons.join('');
+      const ordered = (starNodes || []).map((item) => item.event).filter(Boolean).sort((a, b) => a.date - b.date);
+      const index = ordered.findIndex((item) => item.key === hitStar.key);
+      const next = index >= 0 ? ordered[index + 1] : null;
+      lineMenu.dataset.node = hitStar.key;
+      lineMenu.dataset.mid = String(hitStar.date.getTime() + 86400000);
+      lineMenu.dataset.after = formatLifeDate(hitStar.date);
+      lineMenu.dataset.before = next ? formatLifeDate(next.date) : '';
+      placeNear(lineMenu, event.clientX, event.clientY);
+      lineEditor.hidden = true;
+      return;
+    }
+    let best = null;
+    for (let i = 1; i < lifeSamples.length; i++) {
+      const a = lifeSamples[i - 1];
+      const b = lifeSamples[i];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = dx * dx + dy * dy || 1;
+      const t = Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / len));
+      const px = a.x + dx * t;
+      const py = a.y + dy * t;
+      const dist = Math.hypot(x - px, y - py);
+      if (!best || dist < best.dist) best = { dist: dist, segment: b.segment };
+    }
+    if (!best || best.dist > 16) { hideLinePopups(); return; }
+    const through = (starNodes || []).map((item) => item.event).filter(Boolean).sort((a, b) => a.date - b.date);
+    const left = through[best.segment];
+    const right = through[best.segment + 1];
+    if (!left || !right) return;
+    event.preventDefault();
+    const mid = new Date((left.date.getTime() + right.date.getTime()) / 2);
+    const buttons = ['<button type="button" data-line-add="1">新增轨迹</button>'];
+    if (left.type !== 'memory') buttons.push('<button type="button" data-line-edit="left">编辑「' + escapeHtml(left.title) + '」</button>');
+    if (right.type !== 'memory') buttons.push('<button type="button" data-line-edit="right">编辑「' + escapeHtml(right.title) + '」</button>');
+    lineMenu.innerHTML = buttons.join('');
+    lineMenu.dataset.mid = String(mid.getTime());
+    lineMenu.dataset.left = left.key;
+    lineMenu.dataset.right = right.key;
+    lineMenu.dataset.after = formatLifeDate(left.date);
+    lineMenu.dataset.before = formatLifeDate(right.date);
+    placeNear(lineMenu, event.clientX, event.clientY);
+    lineEditor.hidden = true;
+  });
+
+  lineMenu.addEventListener('click', async (event) => {
+    const add = event.target.closest('[data-line-add]') || event.target.closest('[data-node-add]');
+    const edit = event.target.closest('[data-line-edit]');
+    const remove = event.target.closest('[data-node-delete]');
+    const through = (starNodes || []).map((item) => item.event);
+    if (remove) {
+      const node = through.find((item) => item.key === lineMenu.dataset.node);
+      hideLinePopups();
+      if (!node) return;
+      const ok = confirm('删除「' + node.title + '」？前后的星星会自动连上。');
+      if (!ok) return;
+      const url = node.type === 'milestone' ? '/api/milestones/' + node.key.slice(10) : '/api/events/' + node.key.slice(6);
+      const res = await fetch(url, { method: 'DELETE' });
+      if (!res.ok) {
+        alert('没有删掉');
+        return;
+      }
+      loadAllData();
+      return;
+    }
+    if (add) {
+      openLineEditor('add', null, new Date(Number(lineMenu.dataset.mid)), lineMenu.getBoundingClientRect().left, lineMenu.getBoundingClientRect().top);
+      return;
+    }
+    if (!edit) return;
+    const key = edit.dataset.lineEdit === 'left' ? lineMenu.dataset.left : lineMenu.dataset.right;
+    const node = through.find((item) => item.key === key);
+    if (!node) return;
+    if (node.key.indexOf('event-') === 0) {
+      openLineEditor('edit', node, node.date, lineMenu.getBoundingClientRect().left, lineMenu.getBoundingClientRect().top);
+      return;
+    }
+    hideLinePopups();
+    openStarEditor(node);
+  });
+
+  lineEditor.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const saveBtn = lineEditor.querySelector('button[type="submit"]');
+    if (saveBtn.disabled) return;
+    const day = document.getElementById('lineDate').value;
+    const after = lineEditor.dataset.after || '';
+    const before = lineEditor.dataset.before || '';
+    if (!lineEditId && after && day <= after) {
+      document.getElementById('lineEditorStatus').textContent = '日期必须晚于前一段 ' + after;
+      return;
+    }
+    if (!lineEditId && before && day >= before) {
+      document.getElementById('lineEditorStatus').textContent = '日期必须早于后一段 ' + before;
+      return;
+    }
+    saveBtn.disabled = true;
+    const body = {
+      title: document.getElementById('lineName').value.trim(),
+      category: 'other',
+      event_date: document.getElementById('lineDate').value,
+      summary: document.getElementById('lineSummary').value.trim() || null,
+      emotion: 'unspecified',
+      person_ids: []
+    };
+    const res = await fetch(lineEditId ? '/api/events/' + lineEditId : '/api/events', {
+      method: lineEditId ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      document.getElementById('lineEditorStatus').textContent = data.detail || '没有保存';
+      saveBtn.disabled = false;
+      return;
+    }
+    hideLinePopups();
+    saveBtn.disabled = false;
+    loadAllData();
+  });
+  document.getElementById('lineCancel').addEventListener('click', hideLinePopups);
+  document.addEventListener('mousedown', (event) => {
+    if (event.target.closest('#lineMenu') || event.target.closest('#lineEditor')) return;
+    hideLinePopups();
+  });
+
+  function openStarEditor(node) {
+    if (!node || !editorDrawer) return;
+    setEditorOpen(true);
+    const reveal = (element) => {
+      const box = element && element.closest('details');
+      if (box) box.open = true;
+    };
+    if (node.type === 'birth' || node.type === 'death') {
+      reveal(profileName);
+      profileName.focus();
+      return;
+    }
+    if (node.key.indexOf('event-') === 0) {
+      const found = (latestEvents || []).find((item) => item.id === Number(node.key.slice(6)));
+      if (!found) return;
+      editingEventId = found.id;
+      eventTitle.value = found.title || '';
+      eventCategory.value = found.category || 'other';
+      eventDate.value = (found.event_date || '').slice(0, 10);
+      eventEnd.value = (found.end_date || '').slice(0, 10);
+      eventEmotion.value = found.emotion || 'unspecified';
+      eventPlace.value = found.place_name || '';
+      eventSummary.value = found.summary || '';
+      eventInsight.value = found.insight || '';
+      addEventBtn.textContent = '保存修改';
+      reveal(eventTitle);
+      eventPersonChoices.querySelectorAll('input').forEach((input) => {
+        input.checked = (found.persons || []).some((person) => String(person.id) === input.value);
+      });
+      eventTitle.focus();
+      return;
+    }
+    if (node.key.indexOf('milestone-') === 0) {
+      const found = (latestMilestones || []).find((item) => item.id === Number(node.key.slice(10)));
+      if (!found) return;
+      editingMilestoneId = found.id;
+      milestoneTitle.value = found.title || '';
+      milestoneCategory.value = found.category || 'other';
+      milestoneStart.value = (found.start_date || '').slice(0, 10);
+      milestoneEnd.value = (found.end_date || '').slice(0, 10);
+      milestoneDesc.value = found.description || '';
+      addMilestoneBtn.textContent = '保存修改';
+      reveal(milestoneTitle);
+      milestoneTitle.focus();
+    }
+  }
 
   const userChipName = document.getElementById('userChipName');
   const userChipMeta = document.getElementById('userChipMeta');
@@ -1464,7 +1842,320 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  milestonesList.addEventListener('click', async (event) => {
+    const edit = event.target.closest('[data-edit-milestone]');
+    const remove = event.target.closest('[data-delete-milestone]');
+    if (edit) {
+      const found = (latestMilestones || []).find((item) => String(item.id) === edit.dataset.editMilestone);
+      if (!found) return;
+      editingMilestoneId = found.id;
+      milestoneTitle.value = found.title || '';
+      milestoneCategory.value = found.category || 'other';
+      milestoneStart.value = (found.start_date || '').slice(0, 10);
+      milestoneEnd.value = (found.end_date || '').slice(0, 10);
+      milestoneDesc.value = found.description || '';
+      addMilestoneBtn.textContent = '保存修改';
+      return;
+    }
+    if (!remove) return;
+    if (!confirm('删除这个多年阶段？照片还在，只是不再归入它。')) return;
+    await fetch('/api/milestones/' + remove.dataset.deleteMilestone, { method: 'DELETE' });
+    loadAllData();
+  });
+
+  personsList.addEventListener('click', async (event) => {
+    const edit = event.target.closest('[data-edit-person]');
+    const remove = event.target.closest('[data-delete-person]');
+    if (edit) {
+      const found = (allPersons || []).find((item) => String(item.id) === edit.dataset.editPerson);
+      if (!found) return;
+      editingPersonId = found.id;
+      personName.value = found.name || '';
+      personRelation.value = found.relation_type || '其他';
+      personNotes.value = found.notes || '';
+      addPersonBtn.textContent = '保存修改';
+      return;
+    }
+    if (!remove) return;
+    if (!confirm('删除这位亲友？已经写下的经历还在，只是不再关联这个人。')) return;
+    await fetch('/api/persons/' + remove.dataset.deletePerson, { method: 'DELETE' });
+    loadAllData();
+  });
+
+  eventsList.addEventListener('click', (event) => {
+    const edit = event.target.closest('[data-edit-event]');
+    if (!edit) return;
+    const found = (latestEvents || []).find((item) => String(item.id) === edit.dataset.editEvent);
+    if (!found) return;
+    editingEventId = found.id;
+    eventTitle.value = found.title || '';
+    eventCategory.value = found.category || 'other';
+    eventDate.value = (found.event_date || '').slice(0, 10);
+    eventEnd.value = (found.end_date || '').slice(0, 10);
+    eventEmotion.value = found.emotion || 'unspecified';
+    eventPlace.value = found.place_name || '';
+    eventSummary.value = found.summary || '';
+    eventInsight.value = found.insight || '';
+    addEventBtn.textContent = '保存修改';
+    eventPersonChoices.querySelectorAll('input').forEach((input) => {
+      input.checked = (found.persons || []).some((person) => String(person.id) === input.value);
+    });
+  });
+
+  timelineContainer.addEventListener('click', async (event) => {
+    const link = event.target.closest('[data-link-asset]');
+    if (link) {
+      const select = link.parentElement.querySelector('select');
+      if (select && select.value) window.linkPersonToAsset(decodeURIComponent(link.dataset.linkAsset), select.id);
+      return;
+    }
+    const remove = event.target.closest('[data-remove-asset]');
+    if (remove) {
+      if (!confirm('从记录里移除？原文件不会被删除。')) return;
+      await fetch('/api/assets', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: decodeURIComponent(remove.dataset.removeAsset) }) });
+      loadAllData();
+      return;
+    }
+    const unlink = event.target.closest('[data-unlink-person]');
+    if (unlink) {
+      await fetch('/api/asset-person', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ asset_path: decodeURIComponent(unlink.dataset.asset), person_id: Number(unlink.dataset.unlinkPerson) }) });
+      loadAllData();
+    }
+  });
+
+  timelineContainer.addEventListener('change', async (event) => {
+    const select = event.target.closest('[data-stage-for]');
+    if (!select) return;
+    await fetch('/api/assets/milestone', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: decodeURIComponent(select.dataset.stageFor), milestone_id: select.value ? Number(select.value) : null })
+    });
+    loadAllData();
+  });
+
+  const searchForm = document.getElementById('searchForm');
+  const searchInput = document.getElementById('searchInput');
+  const searchResults = document.getElementById('searchResults');
+  if (searchForm) {
+    searchForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const query = searchInput.value.trim();
+      if (!query) return;
+      const res = await fetch('/api/search?q=' + encodeURIComponent(query));
+      const rows = await res.json();
+      const labels = { milestone: '多年阶段', event: '一段经历', person: '亲友', asset: '媒体' };
+      searchResults.hidden = false;
+      searchResults.innerHTML = rows.length ? rows.map((row) => `<div class="event-row"><div><span class="tag-pill">${labels[row.kind] || row.kind}</span> <strong>${escapeHtml(row.title)}</strong><div class="event-meta">${escapeHtml(row.when || '')} ${escapeHtml(row.detail || '')}</div></div></div>`).join('') + '<button type="button" id="closeSearch">关闭</button>' : '<p class="hint">没有找到。未知时间的照片不会被猜成某一天。</p><button type="button" id="closeSearch">关闭</button>';
+      const close = document.getElementById('closeSearch');
+      if (close) close.addEventListener('click', () => { searchResults.hidden = true; });
+    });
+  }
+
+  const exportBtn = document.getElementById('exportBtn');
+  const importBtn = document.getElementById('importBtn');
+  const importFile = document.getElementById('importFile');
+  if (exportBtn) {
+    exportBtn.addEventListener('click', async () => {
+      const res = await fetch('/api/backup');
+      const data = await res.json();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'bygone-backup.json';
+      link.click();
+      URL.revokeObjectURL(url);
+    });
+  }
+  if (importBtn && importFile) {
+    importBtn.addEventListener('click', () => importFile.click());
+    importFile.addEventListener('change', async () => {
+      const file = importFile.files && importFile.files[0];
+      importFile.value = '';
+      if (!file) return;
+      if (!confirm('用这份备份覆盖当前记录？原照片不会被改动。')) return;
+      const payload = JSON.parse(await file.text());
+      const res = await fetch('/api/backup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        alert(data.detail || '恢复失败');
+        return;
+      }
+      loadAllData();
+    });
+  }
+
+
+  async function loadUsers() {
+    const box = document.getElementById('userAdminList');
+    if (!box) return;
+    const res = await fetch('/api/users');
+    if (!res.ok) return;
+    const users = await res.json();
+    box.innerHTML = users.map((user) => `<div class="event-row"><div><strong>${escapeHtml(user.username)}</strong> ${(user.roles || []).indexOf('admin') >= 0 ? '<span class="tag-pill">管理员</span>' : '<span class="tag-pill">普通用户</span>'}</div>
+      <div class="row-actions"><button type="button" data-role-user="${user.id}" data-role="${(user.roles || []).indexOf('admin') >= 0 ? 'member' : 'admin'}">${(user.roles || []).indexOf('admin') >= 0 ? '改为普通用户' : '设为管理员'}</button>
+      <button type="button" data-reset-user="${user.id}">重设密码</button>
+      <button type="button" data-delete-user="${user.id}">删除</button></div></div>`).join('');
+  }
+  const createUserBtn = document.getElementById('createUserBtn');
+  const userAdminList = document.getElementById('userAdminList');
+  if (createUserBtn) {
+    createUserBtn.addEventListener('click', async () => {
+      const status = document.getElementById('adminStatus');
+      const res = await fetch('/api/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: document.getElementById('newUserName').value.trim(),
+          password: document.getElementById('newUserPassword').value
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      status.textContent = res.ok ? '已新建用户。' : (data.detail || '没有建成');
+      if (res.ok) {
+        document.getElementById('newUserName').value = '';
+        document.getElementById('newUserPassword').value = '';
+        loadUsers();
+      }
+    });
+  }
+  if (userAdminList) {
+    userAdminList.addEventListener('click', async (event) => {
+      const roleBtn = event.target.closest('[data-role-user]');
+      const reset = event.target.closest('[data-reset-user]');
+      if (roleBtn) {
+        const res = await fetch('/api/users/' + roleBtn.dataset.roleUser + '/role', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ role: roleBtn.dataset.role })
+        });
+        const data = await res.json().catch(() => ({}));
+        status.textContent = res.ok ? '角色已更新。' : (data.detail || '没有改成');
+        if (res.ok) loadUsers();
+        return;
+      }
+      const remove = event.target.closest('[data-delete-user]');
+      const status = document.getElementById('adminStatus');
+      if (reset) {
+        const password = prompt('输入新密码，至少 6 位');
+        if (!password) return;
+        const res = await fetch('/api/users/' + reset.dataset.resetUser + '/password', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: password })
+        });
+        const data = await res.json().catch(() => ({}));
+        status.textContent = res.ok ? '密码已重设。' : (data.detail || '没有改成');
+        return;
+      }
+      if (!remove) return;
+      if (!confirm('删除这个用户及其全部记录？原照片文件不会被删除。')) return;
+      const res = await fetch('/api/users/' + remove.dataset.deleteUser, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      status.textContent = res.ok ? '已删除。' : (data.detail || '没有删掉');
+      if (res.ok) loadUsers();
+    });
+  }
+
+  async function loadShares() {
+    const box = document.getElementById('shareList');
+    if (!box) return;
+    const res = await fetch('/api/shares');
+    if (!res.ok) return;
+    const rows = await res.json();
+    box.innerHTML = rows.map((row) => {
+      const who = row.visibility === 'public' ? '公开' : ('只给 ' + (row.username || '指定用户'));
+      const range = row.start_date || row.end_date ? ((row.start_date || '起始') + ' ~ ' + (row.end_date || '现在')) : '全部轨迹';
+      const link = location.origin + '/?share=' + encodeURIComponent(row.token);
+      return '<div class="event-row"><div><strong>' + escapeHtml(who) + '</strong><div class="event-meta">' + escapeHtml(range) + '<br>' + escapeHtml(link) + '</div></div><button type="button" data-stop-share="' + row.id + '">取消</button></div>';
+    }).join('');
+  }
+  async function loadFriends() {
+    const list = document.getElementById('friendList');
+    const select = document.getElementById('shareUsername');
+    const res = await fetch('/api/friends');
+    if (!res.ok) return;
+    const rows = await res.json();
+    if (list) {
+      list.innerHTML = rows.map((row) => {
+        const label = row.status === 'accepted' ? '已是好友' : (row.incoming ? '对方申请加你，同意后成为好友' : '已申请，等待对方同意');
+        const action = row.status === 'pending' && row.incoming ? '<button type="button" data-accept-friend="' + row.id + '">同意</button>' : '';
+        return '<div class="event-row"><div><strong>' + escapeHtml(row.username) + '</strong> <span class="tag-pill">' + label + '</span></div>' + action + '</div>';
+      }).join('') || '<span class="hint">还没有好友。</span>';
+    }
+    if (select) {
+      const current = select.value;
+      select.innerHTML = '<option value="">选择好友</option>' + rows.filter((row) => row.status === 'accepted').map((row) => '<option value="' + escapeHtml(row.username) + '">' + escapeHtml(row.username) + '</option>').join('');
+      select.value = current;
+    }
+  }
+  const addFriendBtn = document.getElementById('addFriendBtn');
+  const friendList = document.getElementById('friendList');
+  if (addFriendBtn) {
+    addFriendBtn.addEventListener('click', async () => {
+      const status = document.getElementById('friendStatus');
+      const res = await fetch('/api/friends', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: document.getElementById('friendName').value.trim() })
+      });
+      const data = await res.json().catch(() => ({}));
+      status.textContent = res.ok ? '已发出申请，等对方同意。' : (data.detail || '没有加上');
+      if (res.ok) loadFriends();
+    });
+  }
+  if (friendList) {
+    friendList.addEventListener('click', async (event) => {
+      const button = event.target.closest('[data-accept-friend]');
+      if (!button) return;
+      const res = await fetch('/api/friends/' + button.dataset.acceptFriend + '/accept', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      const status = document.getElementById('friendStatus');
+      if (status) status.textContent = res.ok ? '你们已经成为好友。' : (data.detail || '没有同意成功');
+      loadFriends();
+    });
+  }
+  const createShareBtn = document.getElementById('createShareBtn');
+  const shareList = document.getElementById('shareList');
+  if (createShareBtn) {
+    createShareBtn.addEventListener('click', async () => {
+      const status = document.getElementById('shareStatus');
+      const res = await fetch('/api/shares', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          visibility: document.getElementById('shareVisibility').value,
+          username: document.getElementById('shareUsername').value,
+          start_date: document.getElementById('shareStart').value || null,
+          end_date: document.getElementById('shareEnd').value || null
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        status.textContent = data.detail || '没有分享出去';
+        return;
+      }
+      status.textContent = '已生成。把链接发给对方即可。';
+      loadShares();
+    });
+  }
+  if (shareList) {
+    shareList.addEventListener('click', async (event) => {
+      const button = event.target.closest('[data-stop-share]');
+      if (!button) return;
+      await fetch('/api/shares/' + button.dataset.stopShare, { method: 'DELETE' });
+      loadShares();
+    });
+  }
+  const originalLoad = loadAllData;
+  loadAllData = async function () {
+    await originalLoad();
+    if (!new URLSearchParams(location.search).get('share')) { loadShares(); loadFriends(); }
+  };
+
   // Initial load
   loadAllData();
 });
+
 

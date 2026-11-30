@@ -1,6 +1,4 @@
 import os
-import shutil
-import tempfile
 import unittest
 
 from fastapi import HTTPException
@@ -24,33 +22,36 @@ from backend.main import (
 
 class TestBygoneLifeTrajectory(unittest.TestCase):
     def setUp(self):
-        self.test_dir = tempfile.mkdtemp()
-        self.db_path = os.path.join(self.test_dir, "bygone.db")
-        os.environ["BYGONE_DB"] = self.db_path
+        if not os.environ.get("BYGONE_DSN"):
+            self.skipTest("Set BYGONE_DSN to a local PostgreSQL 19 test database")
+        os.environ["BYGONE_SQLITE"] = os.path.join(self.id(), "missing.db")
         init_db()
-
-    def tearDown(self):
-        shutil.rmtree(self.test_dir)
-        os.environ.pop("BYGONE_DB", None)
+        conn = get_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "TRUNCATE event_persons, asset_persons, life_events, assets, persons, milestones, user_profile RESTART IDENTITY CASCADE"
+        )
+        conn.commit()
+        conn.close()
 
     def test_expanded_schema(self):
         conn = get_connection()
         cursor = conn.cursor()
 
         cursor.execute(
-            "INSERT INTO user_profile (name, birth_date, birth_place, birth_lat, birth_lon, death_date) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO user_profile (name, birth_date, birth_place, birth_lat, birth_lon, death_date) VALUES (%s, %s, %s, %s, %s, %s)",
             ("张三", "1995-01-01", "北京市海淀区", 39.9, 116.3, None),
         )
         cursor.execute(
-            "INSERT INTO milestones (title, category, start_date, description) VALUES (?, ?, ?, ?)",
+            "INSERT INTO milestones (title, category, start_date, description) VALUES (%s, %s, %s, %s) RETURNING id",
             ("XX小学", "school", "2001-09-01", "快乐童年"),
         )
-        milestone_id = cursor.lastrowid
+        milestone_id = cursor.fetchone()["id"]
         cursor.execute(
-            "INSERT INTO persons (name, relation_type, notes) VALUES (?, ?, ?)",
+            "INSERT INTO persons (name, relation_type, notes) VALUES (%s, %s, %s) RETURNING id",
             ("李四", "同学", "小学同桌"),
         )
-        person_id = cursor.lastrowid
+        person_id = cursor.fetchone()["id"]
         conn.commit()
 
         cursor.execute("SELECT * FROM user_profile")
@@ -59,11 +60,11 @@ class TestBygoneLifeTrajectory(unittest.TestCase):
         self.assertEqual(profile["birth_place"], "北京市海淀区")
         self.assertIsNone(profile["death_date"])
 
-        cursor.execute("SELECT * FROM milestones WHERE id = ?", (milestone_id,))
+        cursor.execute("SELECT * FROM milestones WHERE id = %s", (milestone_id,))
         milestone = cursor.fetchone()
         self.assertEqual(milestone["title"], "XX小学")
 
-        cursor.execute("SELECT * FROM persons WHERE id = ?", (person_id,))
+        cursor.execute("SELECT * FROM persons WHERE id = %s", (person_id,))
         person = cursor.fetchone()
         self.assertEqual(person["name"], "李四")
         self.assertEqual(person["relation_type"], "同学")

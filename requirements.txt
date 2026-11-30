@@ -1,0 +1,6 @@
+# Direct third-party imports used by Bygone.
+# stdlib only otherwise: sqlite3, unittest, etc.
+fastapi==0.165.0
+uvicorn==0.55.0
+pillow==13.0.0
+psycopg[binary]>=3.2

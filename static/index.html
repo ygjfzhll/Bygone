@@ -4,14 +4,39 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Bygone (昔我) - 星空生命轨迹</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/style.css?v=27">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
 </head>
 <body>
+  <div id="accountGate" class="account-gate" hidden>
+    <form id="accountForm" class="account-card">
+      <h2>进入昔我</h2>
+      <p class="hint">每个人只看自己的记录。第一个注册的人会接上这台机器上已有的档案。</p>
+      <input id="accountName" type="text" placeholder="用户名" autocomplete="username">
+      <input id="accountPassword" type="password" placeholder="密码" autocomplete="current-password">
+      <div class="row-actions">
+        <button type="submit">登录</button>
+        <button id="registerBtn" type="button">注册</button>
+      </div>
+      <div id="accountStatus" class="status-msg"></div>
+    </form>
+  </div>
   <main id="skyStage">
     <div id="starrySkyContainer">
       <canvas id="starryCanvas"></canvas>
       <div id="starTooltip" class="star-tooltip"></div>
+    <div id="lineMenu" class="line-menu" hidden></div>
+    <form id="lineEditor" class="line-editor" hidden>
+      <strong id="lineEditorTitle">新增一段</strong>
+      <input id="lineName" type="text" placeholder="这段的名字" required>
+      <input id="lineDate" type="date" required>
+      <input id="lineSummary" type="text" placeholder="发生了什么">
+      <div class="row-actions">
+        <button type="submit">保存</button>
+        <button id="lineCancel" type="button">取消</button>
+      </div>
+      <div id="lineEditorStatus" class="status-msg"></div>
+    </form>
     </div>
     <div class="sky-caption">
       <div class="star-legend">
@@ -21,15 +46,21 @@
         <span><i class="swatch memory"></i>某年的媒体</span>
         <span><i class="swatch death"></i>生命终点</span>
       </div>
-      <div id="starDetail" class="star-detail">拖动时日期不动，时间轴跟着走，松手后保存。</div>
+      <div id="shareBanner" class="star-detail" hidden></div>
+      <div id="starDetail" class="star-detail">点一颗星可改内容。在两颗星的连线上点右键，可在中间新增一段。</div>
     </div>
   </main>
 
   <header>
     <div class="brand">
       <h1>Bygone</h1>
-      <p>星空生命轨迹</p>
+      <p>昔我</p>
     </div>
+    <form id="searchForm" class="search-form">
+      <input id="searchInput" type="search" placeholder="寻找一段记忆">
+      <button type="submit" aria-label="查找">寻</button>
+    </form>
+    <div id="searchResults" class="search-results" hidden></div>
     <div class="user-corner">
       <div class="user-chip" id="userChip">
         <span class="user-mark" id="userMark">我</span>
@@ -38,8 +69,36 @@
           <small id="userChipMeta">个人信息已收起</small>
         </span>
       </div>
+      <button type="button" id="logoutBtn" class="edit-toggle">退出</button>
       <button type="button" id="editProfileBtn" class="edit-toggle" aria-expanded="false" aria-controls="editorDrawer">编辑</button>
       <div id="editorDrawer" class="editor-drawer" hidden>
+        <section class="card" id="adminPanel" hidden>
+          <h2>用户管理</h2>
+          <p class="hint">用户和角色都存在数据库里。管理员可以新建用户、调整角色、重设密码或删除用户。</p>
+          <div class="form-grid">
+            <input type="text" id="newUserName" placeholder="新用户名">
+            <input type="password" id="newUserPassword" placeholder="新用户密码">
+            <button id="createUserBtn" type="button">新建用户</button>
+          </div>
+          <div id="adminStatus" class="status-msg"></div>
+          <div id="userAdminList" class="editor-list"></div>
+        </section>
+        <section class="card" id="sharePanel">
+          <h2>分享轨迹</h2>
+          <p class="hint">只能分享给已经互相确认的好友，或者公开分享。不是好友不能选。整段日期留空就是全部轨迹。不含原图和精确坐标。</p>
+          <div class="form-grid">
+            <select id="shareVisibility">
+              <option value="person">只分享给好友</option>
+              <option value="public">公开分享</option>
+            </select>
+            <select id="shareUsername"><option value="">选择好友</option></select>
+            <input type="date" id="shareStart" title="开始日期，可留空">
+            <input type="date" id="shareEnd" title="结束日期，可留空">
+            <button id="createShareBtn" type="button">生成分享</button>
+          </div>
+          <div id="shareStatus" class="status-msg"></div>
+          <div id="shareList" class="editor-list"></div>
+        </section>
         <section class="card">
           <h2>个人信息</h2>
           <p class="hint">平时只在右上角露出名字。这里才能修改。生命终点可以留空。</p>
@@ -117,8 +176,19 @@
           <div id="milestonesList" class="editor-list"></div>
         </details>
 
+        <section class="card" id="friendPanel">
+          <h2>好友</h2>
+          <p class="hint">填写对方的登录用户名并申请。对方在这里点同意后，双方才成为好友。只有好友可以互相分享轨迹。</p>
+          <div class="form-grid">
+            <input type="text" id="friendName" placeholder="对方的登录用户名">
+            <button id="addFriendBtn" type="button">申请加好友</button>
+          </div>
+          <div id="friendStatus" class="status-msg"></div>
+          <div id="friendList" class="editor-list"></div>
+        </section>
         <details class="card">
           <summary>亲友</summary>
+          <p class="hint">这里只记录人生里的人，不等于可以登录的好友。</p>
           <div class="form-grid">
             <input type="text" id="personName" placeholder="姓名">
             <select id="personRelation">
@@ -140,6 +210,10 @@
           <div class="scan-form">
             <input type="text" id="folderPathInput" placeholder="本地文件夹绝对路径">
             <button id="scanBtn" type="button">扫描</button>
+            <button id="uploadOssBtn" type="button">上传到 OSS</button>
+            <button id="exportBtn" type="button">导出备份</button>
+            <button id="importBtn" type="button">从备份恢复</button>
+            <input id="importFile" type="file" accept="application/json" hidden>
           </div>
           <div id="scanStatus" class="status-msg"></div>
           <div id="map"></div>
@@ -152,6 +226,14 @@
   </header>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script src="/static/app.js?v=8"></script>
+  <script src="/static/app.js?v=34"></script>
 </body>
 </html>
+
+
+
+
+
+
+
+

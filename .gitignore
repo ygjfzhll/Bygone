@@ -1,10 +1,7 @@
-.DS_Store
 __pycache__/
-*.py[cod]
-.venv/
-venv/
-.env
+*.pyc
+bin/
+lib/
+lib64/
+config/config.json
 *.db
-*.sqlite
-*.sqlite3
-!bygone.db

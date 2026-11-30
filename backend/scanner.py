@@ -94,7 +94,7 @@ def extract_exif_data(file_path):
 
     return shooting_time, time_confidence, latitude, longitude
 
-def scan_directory(folder_path: str):
+def scan_directory(folder_path: str, user_id: int):
     if not os.path.exists(folder_path) or not os.path.isdir(folder_path):
         raise ValueError(f"Invalid directory path: {folder_path}")
 
@@ -117,9 +117,18 @@ def scan_directory(folder_path: str):
 
             try:
                 cursor.execute("""
-                    INSERT OR REPLACE INTO assets (path, file_type, shooting_time, time_confidence, latitude, longitude, source)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, (file_path, file_type, shooting_time, time_confidence, latitude, longitude, folder_path))
+                    INSERT INTO assets (path, file_type, shooting_time, time_confidence, latitude, longitude, source, user_id)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (path) DO UPDATE SET
+                        file_type = EXCLUDED.file_type,
+                        shooting_time = EXCLUDED.shooting_time,
+                        time_confidence = EXCLUDED.time_confidence,
+                        latitude = EXCLUDED.latitude,
+                        longitude = EXCLUDED.longitude,
+                        source = EXCLUDED.source,
+                        user_id = EXCLUDED.user_id
+                    WHERE assets.user_id IS NULL OR assets.user_id = EXCLUDED.user_id
+                """, (file_path, file_type, shooting_time, time_confidence, latitude, longitude, folder_path, user_id))
                 count += 1
             except Exception as e:
                 errors += 1
