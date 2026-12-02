@@ -1,8 +1,8 @@
 __pycache__/
 *.pyc
-bin/
-lib/
-lib64/
+/bin/
+/lib/
+/lib64/
 config/config.json
 *.db
 .env
