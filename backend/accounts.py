@@ -377,7 +377,11 @@ def delete_user(user_id):
             raise ValueError("至少要留下一个管理员")
     cursor.execute("DELETE FROM sessions WHERE user_id = %s", (user_id,))
     cursor.execute("DELETE FROM event_persons WHERE event_id IN (SELECT id FROM life_events WHERE user_id = %s)", (user_id,))
-    cursor.execute("DELETE FROM asset_persons WHERE asset_path IN (SELECT path FROM assets WHERE user_id = %s)", (user_id,))
+    cursor.execute(
+        "DELETE FROM asset_persons WHERE asset_path IN (SELECT path FROM assets WHERE user_id = %s) "
+        "AND person_id IN (SELECT id FROM persons WHERE user_id = %s)",
+        (user_id, user_id),
+    )
     for table in ("life_events", "assets", "persons", "milestones", "user_profile", "star_positions"):
         cursor.execute(f"DELETE FROM {table} WHERE user_id = %s", (user_id,))
     cursor.execute("DELETE FROM users WHERE id = %s", (user_id,))

@@ -145,15 +145,13 @@ def scan_directory(folder_path, user_id, progress=None, cancel=None):
                 cursor.execute("""
                     INSERT INTO assets (path, file_type, shooting_time, time_confidence, latitude, longitude, source, user_id)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (path) DO UPDATE SET
+                    ON CONFLICT (user_id, path) DO UPDATE SET
                         file_type = EXCLUDED.file_type,
                         shooting_time = EXCLUDED.shooting_time,
                         time_confidence = EXCLUDED.time_confidence,
                         latitude = EXCLUDED.latitude,
                         longitude = EXCLUDED.longitude,
-                        source = EXCLUDED.source,
-                        user_id = EXCLUDED.user_id
-                    WHERE assets.user_id IS NULL OR assets.user_id = EXCLUDED.user_id
+                        source = EXCLUDED.source
                 """, (file_path, file_type, shooting_time, time_confidence, latitude, longitude, folder_path, user_id))
                 count += 1
                 # Build the grid preview now so the first visit is instant.

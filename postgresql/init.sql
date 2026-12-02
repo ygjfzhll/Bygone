@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS user_profile (
 );
 
 CREATE TABLE IF NOT EXISTS assets (
-    path TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    path TEXT NOT NULL,
     file_type TEXT NOT NULL,
     shooting_time TEXT,
     time_confidence TEXT CHECK (time_confidence IN ('exif', 'inferred', 'unknown')),
@@ -41,13 +42,15 @@ CREATE TABLE IF NOT EXISTS assets (
     longitude DOUBLE PRECISION,
     source TEXT,
     milestone_id INTEGER REFERENCES milestones(id),
-    user_id INTEGER,
     object_key TEXT,
-    node_key TEXT
+    node_key TEXT,
+    -- The same folder can be imported by two people on one machine, so the file
+    -- path alone is not unique: identity is (owner, path).
+    PRIMARY KEY (user_id, path)
 );
 
 CREATE TABLE IF NOT EXISTS asset_persons (
-    asset_path TEXT REFERENCES assets(path),
+    asset_path TEXT NOT NULL,
     person_id INTEGER REFERENCES persons(id),
     PRIMARY KEY (asset_path, person_id)
 );

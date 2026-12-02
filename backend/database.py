@@ -61,6 +61,14 @@ def migrate_sqlite_if_empty(conn):
     source.row_factory = sqlite3.Row
     src = source.cursor()
 
+    # Assets belong to an owner now; legacy rows go to the first account.
+    cursor.execute("SELECT MIN(id) AS id FROM users")
+    owner_row = cursor.fetchone()
+    owner_id = owner_row["id"] if owner_row else None
+    if owner_id is None:
+        source.close()
+        return
+
     def rows(sql):
         try:
             src.execute(sql)
@@ -99,13 +107,13 @@ def migrate_sqlite_if_empty(conn):
     for row in rows("SELECT * FROM assets"):
         cursor.execute(
             """
-            INSERT INTO assets (path, file_type, shooting_time, time_confidence, latitude, longitude, source, milestone_id)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (path) DO NOTHING
+            INSERT INTO assets (path, file_type, shooting_time, time_confidence, latitude, longitude, source, milestone_id, user_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (user_id, path) DO NOTHING
             """,
             (
                 row["path"], row["file_type"], row["shooting_time"], row["time_confidence"],
-                row["latitude"], row["longitude"], row["source"], row["milestone_id"],
+                row["latitude"], row["longitude"], row["source"], row["milestone_id"], owner_id,
             ),
         )
     for row in rows("SELECT * FROM asset_persons"):

@@ -141,7 +141,11 @@ def delete_asset(path):
     user_id = require_user_id()
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("DELETE FROM asset_persons WHERE asset_path = %s", (path,))
+    # Only this user's links: the same path may belong to someone else too.
+    cursor.execute(
+        "DELETE FROM asset_persons WHERE asset_path = %s AND person_id IN (SELECT id FROM persons WHERE user_id = %s)",
+        (path, user_id),
+    )
     cursor.execute("DELETE FROM assets WHERE path = %s AND user_id = %s", (path, user_id))
     deleted = cursor.rowcount
     conn.commit()
@@ -158,8 +162,8 @@ def unlink_asset_person(path, person_id):
         conn.close()
         return 0
     cursor.execute(
-        "DELETE FROM asset_persons WHERE asset_path = %s AND person_id = %s",
-        (path, person_id),
+        "DELETE FROM asset_persons WHERE asset_path = %s AND person_id = %s AND person_id IN (SELECT id FROM persons WHERE user_id = %s)",
+        (path, person_id, user_id),
     )
     deleted = cursor.rowcount
     conn.commit()
@@ -280,8 +284,9 @@ def export_backup():
         """
         SELECT asset_path, person_id FROM asset_persons
         WHERE asset_path IN (SELECT path FROM assets WHERE user_id = %s)
+          AND person_id IN (SELECT id FROM persons WHERE user_id = %s)
         """,
-        (user_id,),
+        (user_id, user_id),
     )
     payload["asset_persons"] = [dict(row) for row in cursor.fetchall()]
     cursor.execute(
@@ -336,15 +341,14 @@ def import_backup(payload):
             """
             INSERT INTO assets (path, file_type, shooting_time, time_confidence, latitude, longitude, source, milestone_id, user_id)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (path) DO UPDATE SET
+            ON CONFLICT (user_id, path) DO UPDATE SET
                 file_type = EXCLUDED.file_type,
                 shooting_time = EXCLUDED.shooting_time,
                 time_confidence = EXCLUDED.time_confidence,
                 latitude = EXCLUDED.latitude,
                 longitude = EXCLUDED.longitude,
                 source = EXCLUDED.source,
-                milestone_id = EXCLUDED.milestone_id,
-                user_id = EXCLUDED.user_id
+                milestone_id = EXCLUDED.milestone_id
             """,
             (row["path"], row["file_type"], row.get("shooting_time"), row.get("time_confidence"), row.get("latitude"), row.get("longitude"), row.get("source"), row.get("milestone_id"), user_id),
         )

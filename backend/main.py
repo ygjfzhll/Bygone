@@ -371,7 +371,7 @@ async def api_node_media(node_key: str = Form(...), files: List[UploadFile] = Fi
             """
             INSERT INTO assets (path, file_type, shooting_time, time_confidence, source, user_id, object_key, node_key)
             VALUES (%s, %s, %s, 'unknown', 'node-upload', %s, %s, %s)
-            ON CONFLICT (path) DO UPDATE SET node_key = EXCLUDED.node_key, object_key = COALESCE(EXCLUDED.object_key, assets.object_key)
+            ON CONFLICT (user_id, path) DO UPDATE SET node_key = EXCLUDED.node_key, object_key = COALESCE(EXCLUDED.object_key, assets.object_key)
             """,
             (os.path.abspath(target), file_type, None, user_id, object_key, node_key),
         )
@@ -974,6 +974,9 @@ def api_search(q: str = ""):
     return found
 
 @app.get("/api/backup")
+def api_export_backup():
+    """The archive as JSON; the zip variant adds the original files."""
+    return export_backup()
 
 @app.get("/api/backup.zip")
 def api_export_backup_zip():
@@ -996,6 +999,23 @@ def api_export_backup_zip():
     buffer.seek(0)
     return StreamingResponse(buffer, media_type="application/zip", headers={"Content-Disposition": "attachment; filename=bygone-backup.zip"})
 
+BACKUP_DIR = os.path.join("storage", "backups")
+
+
+def snapshot_before_import(user_id):
+    """Write the current archive to storage/backups before an import overwrites it.
+
+    A wrong restore was previously unrecoverable; the snapshot makes it a
+    one-step rollback (the file is a normal export that can be imported back).
+    """
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    path = os.path.join(BACKUP_DIR, "pre-import-%s-%s.zip" % (user_id, time.strftime("%Y%m%d-%H%M%S")))
+    payload = export_backup()
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("backup.json", json.dumps(payload, ensure_ascii=False))
+    return path
+
+
 @app.post("/api/backup.zip")
 async def api_import_backup_zip(file: UploadFile = File(...)):
     user_id = require_user_id()
@@ -1012,19 +1032,18 @@ async def api_import_backup_zip(file: UploadFile = File(...)):
             with archive.open(stored) as source, open(target, "wb") as handle:
                 handle.write(source.read())
             asset["path"] = os.path.abspath(target)
+    snapshot = snapshot_before_import(user_id)
     import_backup(payload)
-    return {"status": "success"}
-
-def api_export_backup():
-    return export_backup()
+    return {"status": "success", "snapshot": snapshot}
 
 @app.post("/api/backup")
 def api_import_backup(payload: dict = Body(...)):
     try:
+        snapshot = snapshot_before_import(require_user_id())
         import_backup(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    return {"status": "success"}
+    return {"status": "success", "snapshot": snapshot}
 
 # Serve static frontend if exists
 if os.path.exists("static"):

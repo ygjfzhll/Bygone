@@ -52,7 +52,7 @@ node node_modules\vite\bin\vite.js build      # 另需 vue-tsc --noEmit 做类�
 | `postgresql/init.sql` | 唯一的 schema 定义，手工执行，没有迁移版本号 |
 | `static/` | 唯一的前端样式 `style.css`；`static/dist/` 是 Vue 构建产物（已 gitignore） |
 | `frontend/` | Vue 3 + TS + Vite 源码，`src/lib/starfield.ts` 是星空画布的纯 TS 实现 |
-| `tests/` | 两个 unittest 用例，跑之前必须把 `BYGONE_DSN` 指向**测试库**——用例会 TRUNCATE 数据表 |
+| `tests/` | 两个 unittest 用例（需要 `BYGONE_DSN`，会 TRUNCATE，只能指向测试库），外加两个 HTTP 集成脚本（见下） |
 | `config/config.json` | 运行时配置，**含明文数据库密码和 OSS 密钥**，已 gitignore，永远不要提交 |
 
 ---
@@ -94,8 +94,19 @@ node node_modules\vite\bin\vite.js build      # 另需 vue-tsc --noEmit 做类�
 **P0 — 状态**
 - ✅ 缩略图：`/api/media/thumb`，553 张实测体积降到原图的 7%–15%。
 - ✅ 扫描异步化：后台任务 + 进度 + 取消，553 个文件约 10 秒。
+- ✅ 媒体归属：`assets` 主键是 `(user_id, path)`，两个人可以导入同一个目录；
+  老库用 `postgresql/migrate_assets_user_pk.sql` 迁移（已在真实库执行过）。
+- ✅ 备份：`GET /api/backup` 返回 JSON（原先误绑到 zip 路由），导入前自动把当前档案
+  存到 `storage/backups/pre-import-*.zip`，导错可回滚。
 - ⏳ 密钥轮换：代码已改为只读环境变量；**阿里云控制台里作废旧 AK/SK 仍需人工完成**。
 - ⏳ 隐私定位：已决定「继续云端多用户」，Along 的授权 / 求交机制尚未实现。
+
+**测试**
+```bash
+BYGONE_TEST_URL=http://127.0.0.1:8011 ./bin/python tests/test_permissions.py      # 15 项权限矩阵
+BYGONE_TEST_URL=http://127.0.0.1:8011 ./bin/python tests/test_backup_roundtrip.py # 导出→破坏→导入
+```
+两个脚本直接打 HTTP，不依赖 pytest/httpx；**只能指向测试库**。
 
 **P1 — 体验闭环**
 - 检索质量（本地小模型或明确降级为关键词）
