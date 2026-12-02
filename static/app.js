@@ -259,53 +259,44 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       renderUserChip(profile);
 
+      const asList = (value) => Array.isArray(value) ? value : [];
+
       // 2. Load Milestones
       const mRes = await fetch('/api/milestones');
-      const milestones = await mRes.json();
+      const milestones = asList(await mRes.json());
       renderMilestones(milestones);
 
       // 3. Load Persons
       const persRes = await fetch('/api/persons');
-      allPersons = await persRes.json();
+      allPersons = asList(await persRes.json());
       renderPersons(allPersons);
 
       // 4. Load life events
       const eventRes = await fetch('/api/events');
-      const lifeEvents = await eventRes.json();
+      const lifeEvents = asList(await eventRes.json());
       renderEvents(lifeEvents);
 
-      // 5. Load Assets & Timeline
-      const assetsRes = await fetch('/api/assets');
-      const assets = await assetsRes.json();
-      renderTimeline(assets);
-
-      // 6. Load Map Data
-      const mapRes = await fetch('/api/map');
-      const mapData = await mapRes.json();
-      renderMap(mapData);
-
-      const starRes = await fetch('/api/stars');
-      starLayoutMemory = await starRes.json();
-      if (!starLayoutMemory || Array.isArray(starLayoutMemory)) starLayoutMemory = {};
       try {
-        const local = JSON.parse(localStorage.getItem('bygone-star-layout') || '{}');
-        const keys = Object.keys(local || {});
-        if (keys.length && Object.keys(starLayoutMemory).length === 0) {
-          for (const key of keys) {
-            if (!local[key] || !Number.isFinite(local[key].x)) continue;
-            starLayoutMemory[key] = local[key];
-            await fetch('/api/stars', {
-              method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ key: key, x: local[key].x, y: local[key].y })
-            });
-          }
-          localStorage.removeItem('bygone-star-layout');
+        const starRes = await fetch('/api/stars');
+        if (starRes.ok) {
+          const savedStars = await starRes.json();
+          if (savedStars && !Array.isArray(savedStars)) starLayoutMemory = savedStars;
         }
       } catch (error) {}
 
-      // 7. Render the time-axis constellation
-      renderStarrySky(profile, milestones, lifeEvents, assets);
+      renderStarrySky(profile, milestones, lifeEvents, []);
+
+      try {
+        const assetsRes = await fetch('/api/assets');
+        const assets = asList(await assetsRes.json());
+        renderTimeline(assets);
+        const mapRes = await fetch('/api/map');
+        const mapData = await mapRes.json();
+        renderMap(mapData);
+        renderStarrySky(profile, milestones, lifeEvents, assets);
+      } catch (error) {
+        console.error('Failed to load media:', error);
+      }
 
     } catch (err) {
       console.error('Failed to load data:', err);
@@ -1147,6 +1138,122 @@ document.addEventListener('DOMContentLoaded', () => {
       ctx.restore();
     }
 
+    function storyKind(from, to) {
+      const start = from.type === 'birth' || /出生|起点/.test(from.title);
+      if (start && /走路|行走|学步/.test(to.title)) return 'learn-walk';
+      return '';
+    }
+
+    function drawStoryLight(points, samples) {
+      const time = (skyTime || 0) / 1000;
+      for (let index = 0; index < points.length - 1; index++) {
+        const from = points[index];
+        const to = points[index + 1];
+        if (storyKind(from.node, to.node) !== 'learn-walk') continue;
+        const part = samples.filter((sample) => sample.segment === index);
+        if (part.length < 4) continue;
+        const nearest = (point) => {
+          let best = 0;
+          let dist = Infinity;
+          part.forEach((sample, sampleIndex) => {
+            const gap = Math.hypot(sample.x - point.x, sample.y - point.y);
+            if (gap < dist) {
+              dist = gap;
+              best = sampleIndex;
+            }
+          });
+          return best;
+        };
+        const fromIndex = nearest(from);
+        const toIndex = nearest(to);
+        const span = Math.max(1, Math.abs(toIndex - fromIndex));
+        const dir = toIndex >= fromIndex ? 1 : -1;
+        [['crawl', 0.12], ['rise', 0.4], ['walk', 0.68], ['smile', 0.94]].forEach((item, poseIndex) => {
+          const at = fromIndex + dir * Math.min(span - 1, Math.floor(item[1] * span));
+          const ahead = Math.min(part.length - 1, Math.max(0, at + dir));
+          const here = part[Math.min(part.length - 1, Math.max(0, at))];
+          const next = part[ahead];
+          const angle = Math.atan2(next.y - here.y, next.x - here.x);
+          const lift = poseIndex === 3 ? 22 : 14;
+          drawLifePose(here.x - Math.sin(angle) * lift, here.y + Math.cos(angle) * lift, angle, item[0], time + poseIndex);
+        });
+      }
+    }
+
+    function limb(x1, y1, x2, y2, radius) {
+      const ang = Math.atan2(y2 - y1, x2 - x1);
+      const len = Math.hypot(x2 - x1, y2 - y1);
+      ctx.save();
+      ctx.translate(x1, y1);
+      ctx.rotate(ang);
+      const shade = ctx.createLinearGradient(0, -radius, 0, radius);
+      shade.addColorStop(0, '#f3c2a8');
+      shade.addColorStop(0.5, '#e2a88c');
+      shade.addColorStop(1, '#c88870');
+      ctx.fillStyle = shade;
+      ctx.beginPath();
+      ctx.ellipse(len / 2, 0, len / 2, radius, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function realHead(x, y, radius) {
+      const skin = ctx.createRadialGradient(x - radius * 0.3, y - radius * 0.35, radius * 0.2, x, y, radius);
+      skin.addColorStop(0, '#f6d2be');
+      skin.addColorStop(0.7, '#e7b396');
+      skin.addColorStop(1, '#c98972');
+      ctx.fillStyle = skin;
+      ctx.beginPath();
+      ctx.ellipse(x, y, radius * 0.92, radius, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#8d5a42';
+      ctx.beginPath();
+      ctx.ellipse(x, y - radius * 0.72, radius * 0.78, radius * 0.38, 0, Math.PI, 0);
+      ctx.fill();
+      ctx.fillStyle = '#5c4033';
+      ctx.beginPath();
+      ctx.arc(x - radius * 0.28, y - radius * 0.05, radius * 0.06, 0, Math.PI * 2);
+      ctx.arc(x + radius * 0.28, y - radius * 0.05, radius * 0.06, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function drawLifePose(x, y, angle, pose, time) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      const breathe = Math.sin(time * 1.6) * 0.6;
+      if (pose === 'crawl') {
+        realHead(16, -2 + breathe, 7.5);
+        limb(-18, 4, 14, 3, 4.2);
+        limb(-8, 2, -14, 9, 2.2);
+        limb(6, 2, 2, 9, 2.2);
+      } else if (pose === 'rise') {
+        realHead(2, -16 + breathe, 7.2);
+        limb(0, -8, 1, 8, 4);
+        limb(0, -2, -8, 4, 2.1);
+        limb(1, 8, -3, 16, 2.3);
+        limb(1, 8, 7, 15, 2.3);
+      } else if (pose === 'walk') {
+        const step = Math.sin(time * 4) * 3;
+        realHead(0, -20 + breathe, 7);
+        limb(0, -12, 0, 6, 3.8);
+        limb(0, -6, -7, 0, 2);
+        limb(0, 6, -4 + step, 16, 2.2);
+        limb(0, 6, 5 - step, 16, 2.2);
+      } else {
+        realHead(0, -21 + breathe, 7.2);
+        limb(0, -13, 0, 7, 3.8);
+        limb(0, 7, -4, 17, 2.2);
+        limb(0, 7, 4, 17, 2.2);
+        ctx.strokeStyle = 'rgba(120, 64, 48, 0.65)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(0, -18, 2.4, 0.2, Math.PI - 0.2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     const colors = {
       birth: '#f43f5e',
       death: '#e2e8f0',
@@ -1465,16 +1572,17 @@ document.addEventListener('DOMContentLoaded', () => {
     return starLayoutMemory || {};
   }
 
-  function saveStarLayout(key, x, y) {
+  async function saveStarLayout(key, x, y) {
     const width = Math.max(1, skyLayout ? skyLayout.width : 1);
     const height = Math.max(1, skyLayout ? skyLayout.height : 1);
     const point = { x: x / width, y: y / height };
     starLayoutMemory[key] = point;
-    fetch('/api/stars', {
+    const res = await fetch('/api/stars', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ key: key, x: point.x, y: point.y })
     });
+    if (!res.ok) console.error('Failed to save star position');
   }
 
   canvas.addEventListener('pointerdown', (event) => {
@@ -1554,7 +1662,7 @@ document.addEventListener('DOMContentLoaded', () => {
     renderStarrySky(latestProfile, latestMilestones, latestEvents, latestAssets);
     if (hit && !new URLSearchParams(location.search).get('share')) {
       event.stopPropagation();
-      openStarEditor(hit.event);
+      showMemory(hit.event);
     }
   });
 
@@ -1606,7 +1714,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (hitStar) {
       event.preventDefault();
-      const buttons = ['<button type="button" data-node-add="1">新增轨迹</button>'];
+      const buttons = ['<button type="button" data-node-add="1">新增轨迹</button>', '<button type="button" data-node-upload="1">上传图片或视频</button>'];
       if (hitStar.type === 'event' || hitStar.type === 'milestone') {
         buttons.push('<button type="button" data-node-delete="1">删除轨迹</button>');
       }
@@ -1660,6 +1768,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const edit = event.target.closest('[data-line-edit]');
     const remove = event.target.closest('[data-node-delete]');
     const through = (starNodes || []).map((item) => item.event);
+    const upload = event.target.closest('[data-node-upload]');
+    if (upload) {
+      const input = document.getElementById('nodeMediaInput');
+      input.dataset.node = lineMenu.dataset.node;
+      hideLinePopups();
+      input.click();
+      return;
+    }
     if (remove) {
       const node = through.find((item) => item.key === lineMenu.dataset.node);
       hideLinePopups();
@@ -1723,7 +1839,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      document.getElementById('lineEditorStatus').textContent = data.detail || '没有保存';
+      document.getElementById('lineEditorStatus').textContent = (Array.isArray(data.detail) ? data.detail.map((item) => item.msg).join(' ') : data.detail) || '没有保存';
       saveBtn.disabled = false;
       return;
     }
@@ -1732,9 +1848,64 @@ document.addEventListener('DOMContentLoaded', () => {
     loadAllData();
   });
   document.getElementById('lineCancel').addEventListener('click', hideLinePopups);
+  document.getElementById('nodeMediaInput').addEventListener('change', async (event) => {
+    const input = event.target;
+    if (!input.files || !input.files.length) return;
+    const body = new FormData();
+    body.append('node_key', input.dataset.node || '');
+    for (const file of input.files) body.append('files', file);
+    const res = await fetch('/api/nodes/media', { method: 'POST', body: body });
+    const data = await res.json().catch(() => ({}));
+    input.value = '';
+    if (!res.ok) {
+      alert(data.detail || '没有上传');
+      return;
+    }
+    alert('已记下 ' + data.saved + ' 个图片或视频。' + ((data.errors && data.errors[0]) ? ' ' + data.errors[0] : ''));
+    loadAllData();
+  });
   document.addEventListener('mousedown', (event) => {
     if (event.target.closest('#lineMenu') || event.target.closest('#lineEditor')) return;
     hideLinePopups();
+  });
+
+  async function showMemory(node) {
+    const sheet = document.getElementById('memorySheet');
+    if (!sheet || !node) return;
+    sheet.hidden = false;
+    sheet.dataset.key = node.key;
+    document.getElementById('memoryTitle').textContent = node.title || '';
+    const found = node.key.indexOf('event-') === 0
+      ? (latestEvents || []).find((item) => item.id === Number(node.key.slice(6)))
+      : null;
+    const when = node.date ? formatLifeDate(node.date) : '';
+    document.getElementById('memoryText').textContent = [when, found && found.summary, found && found.insight].filter(Boolean).join(' · ');
+    const box = document.getElementById('memoryMedia');
+    box.innerHTML = '';
+    const res = await fetch('/api/nodes/' + encodeURIComponent(node.key) + '/media');
+    if (!res.ok) return;
+    const files = await res.json();
+    if (!files.length) {
+      box.innerHTML = '<span class="hint">这段还没有照片或视频。</span>';
+      return;
+    }
+    files.forEach((file) => {
+      const src = '/api/media/file?path=' + encodeURIComponent(file.path);
+      const el = file.file_type === 'video' ? document.createElement('video') : document.createElement('img');
+      el.src = src;
+      if (file.file_type === 'video') el.controls = true;
+      const label = file.time_confidence === 'unknown' ? '未知时间' : (file.time_confidence === 'inferred' ? '推测时间' : '拍摄时间');
+      el.title = label + (file.when ? ' ' + file.when : '');
+      box.appendChild(el);
+    });
+  }
+  const memoryClose = document.getElementById('memoryClose');
+  const memoryEdit = document.getElementById('memoryEdit');
+  if (memoryClose) memoryClose.addEventListener('click', () => { document.getElementById('memorySheet').hidden = true; });
+  if (memoryEdit) memoryEdit.addEventListener('click', () => {
+    const key = document.getElementById('memorySheet').dataset.key;
+    const node = (starNodes || []).map((item) => item.event).find((item) => item && item.key === key);
+    if (node) openStarEditor(node);
   });
 
   function openStarEditor(node) {
@@ -1946,7 +2117,24 @@ document.addEventListener('DOMContentLoaded', () => {
       const rows = await res.json();
       const labels = { milestone: '多年阶段', event: '一段经历', person: '亲友', asset: '媒体' };
       searchResults.hidden = false;
-      searchResults.innerHTML = rows.length ? rows.map((row) => `<div class="event-row"><div><span class="tag-pill">${labels[row.kind] || row.kind}</span> <strong>${escapeHtml(row.title)}</strong><div class="event-meta">${escapeHtml(row.when || '')} ${escapeHtml(row.detail || '')}</div></div></div>`).join('') + '<button type="button" id="closeSearch">关闭</button>' : '<p class="hint">没有找到。未知时间的照片不会被猜成某一天。</p><button type="button" id="closeSearch">关闭</button>';
+      searchResults.innerHTML = rows.length ? rows.map((row) => `<button type="button" class="event-row" data-jump-kind="${row.kind}" data-jump-id="${escapeHtml(String(row.id))}" data-jump-node="${escapeHtml(row.node_key || '')}"><span class="tag-pill">${labels[row.kind] || row.kind}</span> <strong>${escapeHtml(row.title)}</strong><div class="event-meta">${escapeHtml(row.when || '')} ${escapeHtml(row.detail || '')}</div></button>`).join('') + '<button type="button" id="closeSearch">关闭</button>' : '<p class="hint">没有找到。未知时间的照片不会被猜成某一天。</p><button type="button" id="closeSearch">关闭</button>';
+      searchResults.querySelectorAll('[data-jump-kind]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const kind = button.dataset.jumpKind;
+          const id = button.dataset.jumpId;
+          let key = button.dataset.jumpNode || null;
+          if (!key && kind === 'event') key = 'event-' + id;
+          if (!key && kind === 'milestone') key = 'milestone-' + id;
+          if (!key && kind === 'profile') key = 'birth';
+          const node = (starNodes || []).map((item) => item.event).find((item) => item && item.key === key);
+          searchResults.hidden = true;
+          if (node) {
+            selectedStarKey = key;
+            renderStarrySky(latestProfile, latestMilestones, latestEvents, latestAssets);
+            showMemory(node);
+          }
+        });
+      });
       const close = document.getElementById('closeSearch');
       if (close) close.addEventListener('click', () => { searchResults.hidden = true; });
     });
@@ -1957,13 +2145,13 @@ document.addEventListener('DOMContentLoaded', () => {
   const importFile = document.getElementById('importFile');
   if (exportBtn) {
     exportBtn.addEventListener('click', async () => {
-      const res = await fetch('/api/backup');
+      const res = await fetch('/api/backup.zip');
       const data = await res.json();
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = 'bygone-backup.json';
+      link.download = 'bygone-backup.zip';
       link.click();
       URL.revokeObjectURL(url);
     });
@@ -1975,8 +2163,10 @@ document.addEventListener('DOMContentLoaded', () => {
       importFile.value = '';
       if (!file) return;
       if (!confirm('用这份备份覆盖当前记录？原照片不会被改动。')) return;
-      const payload = JSON.parse(await file.text());
-      const res = await fetch('/api/backup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      const isZip = /\.zip$/i.test(file.name);
+      const res = isZip
+        ? await fetch('/api/backup.zip', { method: 'POST', body: (() => { const body = new FormData(); body.append('file', file); return body; })() })
+        : await fetch('/api/backup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(JSON.parse(await file.text())) });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         alert(data.detail || '恢复失败');

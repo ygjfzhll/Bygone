@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Bygone (昔我) - 星空生命轨迹</title>
-  <link rel="stylesheet" href="/static/style.css?v=27">
+  <link rel="stylesheet" href="/static/style.css?v=40">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
 </head>
 <body>
@@ -25,7 +25,17 @@
     <div id="starrySkyContainer">
       <canvas id="starryCanvas"></canvas>
       <div id="starTooltip" class="star-tooltip"></div>
+    <section id="memorySheet" class="memory-sheet" hidden>
+      <div class="memory-head">
+        <strong id="memoryTitle"></strong>
+        <button id="memoryEdit" type="button">修改</button>
+        <button id="memoryClose" type="button">关闭</button>
+      </div>
+      <p id="memoryText"></p>
+      <div id="memoryMedia" class="memory-media"></div>
+    </section>
     <div id="lineMenu" class="line-menu" hidden></div>
+    <input id="nodeMediaInput" type="file" accept="image/*,video/*" multiple hidden>
     <form id="lineEditor" class="line-editor" hidden>
       <strong id="lineEditorTitle">新增一段</strong>
       <input id="lineName" type="text" placeholder="这段的名字" required>
@@ -39,15 +49,7 @@
     </form>
     </div>
     <div class="sky-caption">
-      <div class="star-legend">
-        <span><i class="swatch birth"></i>出生 · 蜷着的小婴儿</span>
-        <span><i class="swatch stage"></i>多年阶段</span>
-        <span><i class="swatch event"></i>一段经历</span>
-        <span><i class="swatch memory"></i>某年的媒体</span>
-        <span><i class="swatch death"></i>生命终点</span>
-      </div>
       <div id="shareBanner" class="star-detail" hidden></div>
-      <div id="starDetail" class="star-detail">点一颗星可改内容。在两颗星的连线上点右键，可在中间新增一段。</div>
     </div>
   </main>
 
@@ -213,7 +215,7 @@
             <button id="uploadOssBtn" type="button">上传到 OSS</button>
             <button id="exportBtn" type="button">导出备份</button>
             <button id="importBtn" type="button">从备份恢复</button>
-            <input id="importFile" type="file" accept="application/json" hidden>
+            <input id="importFile" type="file" accept="application/json,application/zip,.zip" hidden>
           </div>
           <div id="scanStatus" class="status-msg"></div>
           <div id="map"></div>
@@ -226,9 +228,12 @@
   </header>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script src="/static/app.js?v=34"></script>
+  <script src="/static/app.js?v=43"></script>
 </body>
 </html>
+
+
+
 
 
 
