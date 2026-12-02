@@ -16,26 +16,6 @@ const isShare = computed(() => state.mode === 'share')
 const isGuest = computed(() => state.mode === 'guest')
 const isAdmin = computed(() => Boolean(state.me && state.me.is_admin))
 
-const chipName = computed(() => {
-  const name = state.profile && state.profile.name ? String(state.profile.name).trim() : ''
-  return name || '未填写'
-})
-
-const chipMark = computed(() => {
-  const name = state.profile && state.profile.name ? String(state.profile.name).trim() : ''
-  return name ? name.slice(0, 1) : '我'
-})
-
-const chipMeta = computed(() => {
-  const profile = state.profile
-  const name = profile && profile.name ? String(profile.name).trim() : ''
-  if (!name) return '点编辑填写'
-  const bits: string[] = []
-  if (profile && profile.birth_date) bits.push(String(profile.birth_date).slice(0, 4) + ' 年生')
-  if (profile && profile.birth_place) bits.push(profile.birth_place)
-  return bits.join(' · ') || '个人信息已收起'
-})
-
 const kindLabels: Record<string, string> = {
   milestone: '多年阶段',
   event: '一段经历',
@@ -136,12 +116,9 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="!isGuest" class="user-corner">
+      <!-- The corner shows nothing identifying: no name, no birth details. -->
       <div class="user-chip">
-        <span class="user-mark">{{ chipMark }}</span>
-        <span class="user-chip-text">
-          <strong>{{ chipName }}</strong>
-          <small>{{ chipMeta }}</small>
-        </span>
+        <span class="user-mark">我</span>
       </div>
       <button
         v-if="!isShare"

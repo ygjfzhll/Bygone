@@ -415,7 +415,7 @@ header .card {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding: 4px 10px 4px 4px;
+  padding: 4px;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.88);
   border: 1px solid var(--border-color);
