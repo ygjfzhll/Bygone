@@ -1,6 +1,7 @@
 import hashlib
 import os
 import secrets
+import time
 from contextvars import ContextVar
 
 from fastapi import HTTPException, Request, Response
@@ -89,6 +90,7 @@ def login_user(username, password):
 def logout_user(token):
     if not token:
         return
+    _SESSION_CACHE.pop(token, None)
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute("DELETE FROM sessions WHERE token = %s", (token,))
@@ -96,9 +98,19 @@ def logout_user(token):
     conn.close()
 
 
+# Every request resolves its session cookie through here. A page loads dozens
+# of images, so a short-lived memo saves a database round trip per asset.
+_SESSION_CACHE = {}
+_SESSION_TTL = 30
+
+
 def user_from_token(token):
     if not token:
         return None
+    now = time.monotonic()
+    cached = _SESSION_CACHE.get(token)
+    if cached and now - cached[0] < _SESSION_TTL:
+        return cached[1]
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute(
@@ -112,7 +124,12 @@ def user_from_token(token):
     )
     user = attach_access(cursor, cursor.fetchone())
     conn.close()
-    return public_user(user) if user else None
+    resolved = public_user(user) if user else None
+    if resolved:
+        if len(_SESSION_CACHE) > 500:
+            _SESSION_CACHE.clear()
+        _SESSION_CACHE[token] = (now, resolved)
+    return resolved
 
 
 def set_session_cookie(response: Response, token):

@@ -1,18 +1,28 @@
+import io
+import json
 import os
-from fastapi import FastAPI, HTTPException, Body, Request
-from fastapi.responses import JSONResponse
+import threading
+import time
+import zipfile
+import hashlib
+from PIL import Image, ImageOps
+from fastapi import FastAPI, File, Form, HTTPException, Body, Request, UploadFile
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from typing import Any, List, Optional
 from backend.database import init_db, get_connection
-from backend.scanner import scan_directory
-from backend.oss_store import upload_file
+from backend.scanner import scan_directory, SUPPORTED_IMAGE_EXTS, SUPPORTED_VIDEO_EXTS
+from backend.thumbs import ensure_thumb, nearest_width
+from backend.scan_jobs import scan_jobs
+from backend.oss_store import open_stored_file, upload_file, plaintext_secrets_in_config
 from backend.shares import create_share, delete_share, list_shares, read_share
 from backend.friends import accept_friend, list_friendships, request_friend
 from backend.vectors import index_memory, search_memories
 from backend.archive import (
     delete_asset, delete_milestone, delete_person, export_backup, import_backup,
+    place_assets_on_story,
     list_stars, save_star, search_archive, set_asset_milestone, unlink_asset_person,
     update_event, update_milestone, update_person,
 )
@@ -72,7 +82,8 @@ def duplicate_event(user_id, title, event_date, exclude_id=None):
     cursor.execute(
         """
         SELECT id FROM life_events
-        WHERE user_id = %s AND title = %s AND event_date = %s AND (%s IS NULL OR id <> %s)
+        WHERE user_id = %s AND title = %s AND event_date = %s
+          AND (%s::int IS NULL OR id <> %s::int)
         LIMIT 1
         """,
         (user_id, title, event_date, exclude_id, exclude_id),
@@ -293,6 +304,8 @@ def api_read_share(token: str):
 def startup_event():
     init_db()
     ensure_admin()
+    for key in plaintext_secrets_in_config():
+        print("[bygone] warning: config/config.json still contains " + key + "; it is ignored, delete it and use the BYGONE_OSS_* environment variables")
 
 
 @app.post("/api/upload-oss")
@@ -323,13 +336,261 @@ def api_upload_oss():
     conn.close()
     return {"uploaded": uploaded, "skipped": skipped, "errors": errors[:8]}
 
+
+@app.post("/api/nodes/media")
+async def api_node_media(node_key: str = Form(...), files: List[UploadFile] = File(...)):
+    user_id = require_user_id()
+    saved = 0
+    errors = []
+    allowed = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".tif", ".tiff", ".mp4", ".mov", ".m4v", ".avi", ".mkv"}
+    conn = get_connection()
+    cursor = conn.cursor()
+    for upload in files:
+        name = os.path.basename(upload.filename or "memory")
+        ext = os.path.splitext(name)[1].lower()
+        if ext not in allowed:
+            errors.append(name + " 不是支持的图片或视频")
+            continue
+        folder = os.path.join("storage", str(user_id))
+        os.makedirs(folder, exist_ok=True)
+        target = os.path.join(folder, name)
+        if os.path.exists(target):
+            target = os.path.join(folder, str(user_id) + "-" + name)
+        content = await upload.read()
+        with open(target, "wb") as handle:
+            handle.write(content)
+        file_type = "video" if ext in {".mp4", ".mov", ".m4v", ".avi", ".mkv"} else "image"
+        object_key = None
+        try:
+            object_key = upload_file(user_id, target)
+        except ValueError:
+            object_key = None
+        except Exception as exc:
+            errors.append(str(exc))
+        cursor.execute(
+            """
+            INSERT INTO assets (path, file_type, shooting_time, time_confidence, source, user_id, object_key, node_key)
+            VALUES (%s, %s, %s, 'unknown', 'node-upload', %s, %s, %s)
+            ON CONFLICT (path) DO UPDATE SET node_key = EXCLUDED.node_key, object_key = COALESCE(EXCLUDED.object_key, assets.object_key)
+            """,
+            (os.path.abspath(target), file_type, None, user_id, object_key, node_key),
+        )
+        saved += 1
+    conn.commit()
+    conn.close()
+    return {"saved": saved, "errors": errors[:6]}
+
+
+@app.get("/api/nodes/{node_key}/media")
+def api_node_media_list(node_key: str):
+    user_id = require_user_id()
+    place_assets_on_story(user_id)
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT path, file_type, shooting_time, time_confidence, object_key
+        FROM assets
+        WHERE user_id = %s AND node_key = %s
+        ORDER BY shooting_time DESC NULLS LAST
+        """,
+        (user_id, node_key),
+    )
+    rows = []
+    for row in cursor.fetchall():
+        item = dict(row)
+        when = item.get("shooting_time")
+        if item.get("time_confidence") == "unknown":
+            when = None
+        item["when"] = when
+        item.pop("shooting_time", None)
+        rows.append(item)
+    conn.close()
+    return rows
+
+@app.get("/api/media/file")
+def api_media_file(path: str):
+    user_id = require_user_id()
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT path, file_type, object_key FROM assets WHERE user_id = %s AND path = %s", (user_id, path))
+    row = cursor.fetchone()
+    conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="文件不存在")
+    if os.path.isfile(row["path"]):
+        return FileResponse(row["path"])
+    if row.get("object_key"):
+        try:
+            remote = open_stored_file(row["object_key"])
+        except Exception:
+            raise HTTPException(status_code=404, detail="云端文件打不开")
+        return StreamingResponse(remote, media_type="application/octet-stream")
+    raise HTTPException(status_code=404, detail="文件不存在")
+
+@app.get("/api/media/thumb")
+def api_media_thumb(path: str, w: int = 480):
+    """Small cached JPEG preview. Full-size originals are too heavy for a grid."""
+    row = _owned_asset(require_user_id(), path)
+    if not row:
+        raise HTTPException(status_code=404, detail="文件不存在")
+    if row["file_type"] != "image":
+        raise HTTPException(status_code=415, detail="不是图片，无法生成缩略图")
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="原文件不在本机")
+
+    target = ensure_thumb(path, nearest_width(w))
+    if not target:
+        raise HTTPException(status_code=415, detail="这个格式无法生成缩略图")
+    return FileResponse(target, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=604800"})
+
+MEDIA_EXTS = SUPPORTED_IMAGE_EXTS | SUPPORTED_VIDEO_EXTS
+
+# Every API call opens its own database connection, which costs more than
+# serving a small JPEG. A grid asks for dozens of previews at once, so the
+# ownership check is memoised for a few minutes.
+_THUMB_OWNERS = {}
+_THUMB_OWNER_TTL = 300
+_THUMB_DB = threading.local()
+
+
+def _thumb_connection():
+    """One connection per worker thread: opening a connection per preview is
+    more expensive than the preview itself."""
+    conn = getattr(_THUMB_DB, "conn", None)
+    if conn is None or conn.closed:
+        conn = get_connection()
+        _THUMB_DB.conn = conn
+    return conn
+
+
+def _owned_asset(user_id, path):
+    key = (user_id, path)
+    now = time.monotonic()
+    cached = _THUMB_OWNERS.get(key)
+    if cached and now - cached[0] < _THUMB_OWNER_TTL:
+        return cached[1]
+    cursor = _thumb_connection().cursor()
+    cursor.execute("SELECT path, file_type FROM assets WHERE user_id = %s AND path = %s", (user_id, path))
+    row = cursor.fetchone()
+    if row:
+        if len(_THUMB_OWNERS) > 5000:
+            _THUMB_OWNERS.clear()
+        _THUMB_OWNERS[key] = (now, row)
+        return row
+    return None
+
+
+def _media_count(folder):
+    try:
+        with os.scandir(folder) as entry:
+            return sum(1 for item in entry if os.path.splitext(item.name)[1].lower() in MEDIA_EXTS)
+    except OSError:
+        return 0
+
+
+@app.get("/api/fs/list")
+def api_fs_list(path: str = ""):
+    """Click-through folder browser, so nobody has to type an absolute path."""
+    require_user_id()
+    target = (path or "").strip() or os.path.expanduser("~")
+    if not os.path.isdir(target):
+        raise HTTPException(status_code=404, detail="目录不存在")
+    target = os.path.abspath(target)
+
+    dirs = []
+    try:
+        with os.scandir(target) as entry:
+            for item in entry:
+                if item.name.startswith('.') or not item.is_dir():
+                    continue
+                dirs.append({"name": item.name, "path": item.path, "media": _media_count(item.path)})
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    dirs.sort(key=lambda item: (-item["media"], item["name"].lower()))
+
+    parent = os.path.dirname(target.rstrip(os.sep)) or target
+    home = os.path.expanduser("~")
+    shortcuts = []
+    for label, candidate in (
+        ("主目录", home),
+        ("图片", os.path.join(home, "Pictures")),
+        ("桌面", os.path.join(home, "Desktop")),
+        ("C 盘用户", "/mnt/c/Users" if os.path.isdir("/mnt/c/Users") else ""),
+    ):
+        if candidate and os.path.isdir(candidate):
+            shortcuts.append({"label": label, "path": candidate})
+
+    return {
+        "path": target,
+        "parent": parent,
+        "dirs": dirs[:200],
+        "media_here": sum(1 for name in os.listdir(target) if os.path.splitext(name)[1].lower() in MEDIA_EXTS),
+        "shortcuts": shortcuts,
+    }
+
+
+@app.get("/api/milestones/suggest")
+def api_milestone_suggest():
+    """Contiguous runs of years that contain photos, one suggestion each."""
+    user_id = require_user_id()
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT shooting_time FROM assets WHERE user_id = %s AND shooting_time IS NOT NULL", (user_id,))
+    years = {}
+    for row in cursor.fetchall():
+        text = str(row["shooting_time"])
+        digits = text[:4]
+        if digits.isdigit():
+            years[int(digits)] = years.get(int(digits), 0) + 1
+    conn.close()
+
+    if not years:
+        return []
+
+    ordered = sorted(years)
+    runs = []
+    start = previous = ordered[0]
+    for year in ordered[1:]:
+        if year - previous <= 1:
+            previous = year
+            continue
+        runs.append((start, previous))
+        start = previous = year
+    runs.append((start, previous))
+
+    suggestions = []
+    for first, last in runs:
+        total = sum(years.get(year, 0) for year in range(first, last + 1))
+        title = str(first) if first == last else "%d–%d" % (first, last)
+        suggestions.append({
+            "title": title,
+            "category": "other",
+            "start_date": "%d-01-01" % first,
+            "end_date": "%d-12-31" % last,
+            "description": "%d 张照片" % total,
+        })
+    return suggestions
+
+
 @app.post("/api/scan")
 def api_scan(req: ScanRequest):
-    try:
-        result = scan_directory(req.folder_path, require_user_id())
-        return {"status": "success", **result}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    job = scan_jobs.start(req.folder_path, require_user_id())
+    return {"status": "started", "job_id": job.id}
+
+@app.get("/api/scan/{job_id}")
+def api_scan_status(job_id: str):
+    job = scan_jobs.get(job_id, require_user_id())
+    if not job:
+        raise HTTPException(status_code=404, detail="没有这个扫描任务")
+    return job.snapshot()
+
+@app.post("/api/scan/{job_id}/cancel")
+def api_scan_cancel(job_id: str):
+    job = scan_jobs.cancel(job_id, require_user_id())
+    if not job:
+        raise HTTPException(status_code=404, detail="没有这个扫描任务")
+    return job.snapshot()
 
 @app.get("/api/assets")
 def api_get_assets():
@@ -713,6 +974,47 @@ def api_search(q: str = ""):
     return found
 
 @app.get("/api/backup")
+
+@app.get("/api/backup.zip")
+def api_export_backup_zip():
+    payload = export_backup()
+    buffer = io.BytesIO()
+    used = set()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for asset in payload.get("assets") or []:
+            path = asset.get("path")
+            if not path or not os.path.isfile(path):
+                continue
+            name = os.path.basename(path)
+            stored = "files/" + name
+            if stored in used:
+                stored = "files/" + str(asset.get("user_id") or "me") + "-" + name
+            used.add(stored)
+            archive.write(path, stored)
+            asset["archive_file"] = stored
+        archive.writestr("backup.json", json.dumps(payload, ensure_ascii=False))
+    buffer.seek(0)
+    return StreamingResponse(buffer, media_type="application/zip", headers={"Content-Disposition": "attachment; filename=bygone-backup.zip"})
+
+@app.post("/api/backup.zip")
+async def api_import_backup_zip(file: UploadFile = File(...)):
+    user_id = require_user_id()
+    raw = await file.read()
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        payload = json.loads(archive.read("backup.json"))
+        folder = os.path.join("storage", str(user_id), "restored")
+        os.makedirs(folder, exist_ok=True)
+        for asset in payload.get("assets") or []:
+            stored = asset.get("archive_file")
+            if not stored or stored not in archive.namelist():
+                continue
+            target = os.path.join(folder, os.path.basename(stored))
+            with archive.open(stored) as source, open(target, "wb") as handle:
+                handle.write(source.read())
+            asset["path"] = os.path.abspath(target)
+    import_backup(payload)
+    return {"status": "success"}
+
 def api_export_backup():
     return export_backup()
 
@@ -728,9 +1030,21 @@ def api_import_backup(payload: dict = Body(...)):
 if os.path.exists("static"):
     app.mount("/static", StaticFiles(directory="static"), name="static")
 
+    VUE_INDEX = os.path.join("static", "dist", "index.html")
+    LEGACY_INDEX = os.path.join("static", "index.html")
+
     @app.get("/")
     def read_index():
-        return FileResponse("static/index.html")
+        # The Vue client is the app now. The old single-file client stays
+        # reachable at /legacy until it is removed. no-store keeps a fresh build
+        # from being served with an asset hash the browser no longer has.
+        if os.path.exists(VUE_INDEX):
+            return FileResponse(VUE_INDEX, headers={"Cache-Control": "no-store"})
+        return FileResponse(LEGACY_INDEX)
+
+    @app.get("/legacy")
+    def read_legacy_index():
+        return FileResponse(LEGACY_INDEX)
 else:
     @app.get("/")
     def read_root():

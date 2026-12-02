@@ -262,6 +262,7 @@ def init_db():
         ensure_column(cursor, table, "user_id", "INTEGER")
     ensure_column(cursor, "users", "is_admin", "BOOLEAN NOT NULL DEFAULT FALSE")
     ensure_column(cursor, "assets", "object_key", "TEXT")
+    ensure_column(cursor, "assets", "node_key", "TEXT")
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS roles (

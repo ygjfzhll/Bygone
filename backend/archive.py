@@ -236,10 +236,20 @@ def search_archive(query):
         (user_id, like, like, like),
     )
     for row in cursor.fetchall():
-        results.append({"kind": "person", "id": row["id"], "title": row["name"], "when": row["relation_type"], "detail": row["notes"] or ""})
+        cursor.execute(
+            """
+            SELECT e.id FROM life_events e
+            JOIN event_persons ep ON ep.event_id = e.id
+            WHERE ep.person_id = %s AND e.user_id = %s
+            ORDER BY e.event_date LIMIT 1
+            """,
+            (row["id"], user_id),
+        )
+        linked = cursor.fetchone()
+        results.append({"kind": "person", "id": row["id"], "title": row["name"], "when": row["relation_type"], "detail": row["notes"] or "", "node_key": ("event-" + str(linked["id"])) if linked else None})
     cursor.execute(
         """
-        SELECT path, shooting_time, time_confidence, file_type
+        SELECT path, shooting_time, time_confidence, file_type, node_key
         FROM assets
         WHERE user_id = %s AND (path ILIKE %s OR COALESCE(shooting_time, '') ILIKE %s)
         ORDER BY shooting_time DESC NULLS LAST
@@ -253,7 +263,7 @@ def search_archive(query):
             when = "未知时间"
         elif row["time_confidence"] == "inferred":
             when = "推测时间 " + (row["shooting_time"] or "")
-        results.append({"kind": "asset", "id": row["path"], "title": row["file_type"], "when": when, "detail": row["path"]})
+        results.append({"kind": "asset", "id": row["path"], "title": row["file_type"], "when": when, "detail": row["path"], "node_key": row["node_key"]})
     conn.close()
     return results
 
@@ -368,5 +378,52 @@ def import_backup(payload):
             """,
             (key, row["x"], row["y"], user_id),
         )
+    conn.commit()
+    conn.close()
+
+def _day(value):
+    if not value:
+        return None
+    text = str(value).strip()[:10].replace(":", "-").replace(".", "-")
+    return text if len(text) == 10 else None
+
+
+def place_assets_on_story(user_id):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, event_date, end_date FROM life_events WHERE user_id = %s", (user_id,))
+    events = [dict(row) for row in cursor.fetchall()]
+    cursor.execute("SELECT id, start_date, end_date FROM milestones WHERE user_id = %s", (user_id,))
+    milestones = [dict(row) for row in cursor.fetchall()]
+    cursor.execute(
+        """
+        SELECT path, shooting_time FROM assets
+        WHERE user_id = %s AND node_key IS NULL AND time_confidence <> 'unknown'
+        """,
+        (user_id,),
+    )
+    for asset in cursor.fetchall():
+        day = _day(asset["shooting_time"])
+        if not day:
+            continue
+        chosen = None
+        for event in events:
+            start = _day(event["event_date"])
+            end = _day(event["end_date"]) or start
+            if start and start <= day <= end:
+                chosen = "event-" + str(event["id"])
+                break
+        if not chosen:
+            for milestone in milestones:
+                start = _day(milestone["start_date"])
+                end = _day(milestone["end_date"]) or "9999-12-31"
+                if start and start <= day <= end:
+                    chosen = "milestone-" + str(milestone["id"])
+                    break
+        if chosen:
+            cursor.execute(
+                "UPDATE assets SET node_key = %s WHERE path = %s AND user_id = %s",
+                (chosen, asset["path"], user_id),
+            )
     conn.commit()
     conn.close()
