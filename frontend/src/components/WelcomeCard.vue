@@ -4,16 +4,19 @@ import { api } from '../lib/api'
 import { loadAll, state } from '../lib/store'
 import FolderPicker from './FolderPicker.vue'
 
-const props = defineProps<{ dismissed: boolean }>()
+const props = defineProps<{ dismissed: boolean; startStep?: 'profile' | 'photos' }>()
 const emit = defineEmits<{ done: [] }>()
 
 // Decide visibility here, not in the parent: saving the name makes the profile
 // non-empty, which would otherwise unmount the card between step one and two.
-const startedEmpty = !state.profile || (!state.profile.name && !state.profile.birth_date)
+const archiveEmpty =
+  !(state.profile && (state.profile.name || state.profile.birth_date)) &&
+  state.events.length === 0 &&
+  state.assets.length === 0
 const started = ref(false)
-const visible = computed(() => !props.dismissed && (started.value || startedEmpty))
+const visible = computed(() => !props.dismissed && (started.value || props.startStep === 'photos' || archiveEmpty))
 
-const step = ref<'profile' | 'photos'>('profile')
+const step = ref<'profile' | 'photos'>(props.startStep || 'profile')
 const form = reactive({ name: '', birth_date: '', birth_place: '' })
 const status = ref('')
 const busy = ref(false)

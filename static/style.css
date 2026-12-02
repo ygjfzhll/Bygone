@@ -719,6 +719,28 @@ header {
 .welcome-progress { margin: 0; font-size: 12px; color: rgba(253, 230, 138, 0.9); }
 .welcome-foot { margin: 2px 0 0; font-size: 12px; color: rgba(148, 163, 184, 0.8); }
 .welcome-link { background: none; border: none; color: var(--accent-color); cursor: pointer; font: inherit; padding: 0; }
+.account-cancel {
+  margin-top: 2px; background: none; border: none; cursor: pointer; font: inherit;
+  color: rgba(148, 163, 184, 0.85); text-decoration: underline;
+}
+
+/* Anonymous visitors: the sky is visible, the invitation is quiet. */
+.guest-prompt {
+  position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 45;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  max-width: calc(100vw - 40px);
+  padding: 12px 18px; border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92); border: 1px solid var(--border-color);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45); backdrop-filter: blur(8px);
+  font-size: 13px; color: #e2e8f0;
+}
+.guest-text { color: rgba(226, 232, 240, 0.85); }
+.guest-prompt button {
+  border-radius: 999px; padding: 6px 14px; cursor: pointer; font: inherit;
+  border: 1px solid var(--border-color); background: transparent; color: var(--text-secondary);
+}
+.guest-prompt .guest-primary { background: var(--accent-color); color: #0f172a; border-color: transparent; font-weight: 500; }
+.guest-prompt .guest-dismiss { border-color: transparent; color: rgba(148, 163, 184, 0.8); }
 
 /* Header switch between the star map and the biography. */
 .view-switch {

@@ -56,8 +56,14 @@ const nodeEditor = reactive({
 
 const banner = computed(() => state.shareBanner)
 
-// First-run guide: the card decides its own visibility, we only remember a dismissal.
+// First-run guide: only after the archive has loaded, and only when it is still
+// empty — someone with a trajectory should never be asked to import again.
 const welcomeDismissed = ref(false)
+
+function onWelcomeDone(): void {
+  welcomeDismissed.value = true
+  state.pendingImport = false
+}
 
 const menuStyle = computed(() => ({ left: menu.x + 'px', top: menu.y + 'px' }))
 const editorStyle = computed(() => ({ left: lineEditor.x + 'px', top: lineEditor.y + 'px' }))
@@ -394,7 +400,12 @@ watch(
 
 <template>
   <main id="skyStage">
-    <WelcomeCard v-if="state.mode === 'app'" :dismissed="welcomeDismissed" @done="welcomeDismissed = true" />
+    <WelcomeCard
+      v-if="state.mode === 'app' && state.loaded"
+      :dismissed="welcomeDismissed"
+      :start-step="state.pendingImport ? 'photos' : 'profile'"
+      @done="onWelcomeDone"
+    />
     <div id="starrySkyContainer">
       <canvas id="starryCanvas" ref="canvas"></canvas>
       <div id="starTooltip" class="star-tooltip" ref="tooltip"></div>

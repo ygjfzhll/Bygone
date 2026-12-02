@@ -13,6 +13,7 @@ const searching = ref(false)
 const resultsOpen = ref(false)
 
 const isShare = computed(() => state.mode === 'share')
+const isGuest = computed(() => state.mode === 'guest')
 const isAdmin = computed(() => Boolean(state.me && state.me.is_admin))
 
 const chipName = computed(() => {
@@ -111,12 +112,12 @@ onBeforeUnmount(() => {
       <p>昔我</p>
     </div>
 
-    <form v-if="!isShare" id="searchForm" class="search-form" @submit.prevent="submitSearch">
+    <form v-if="!isShare && !isGuest" id="searchForm" class="search-form" @submit.prevent="submitSearch">
       <input id="searchInput" v-model="query" type="search" placeholder="寻找一段记忆">
       <button type="submit" aria-label="查找">寻</button>
     </form>
 
-    <div v-if="resultsOpen && !isShare" id="searchResults" class="search-results">
+    <div v-if="resultsOpen && !isShare && !isGuest" id="searchResults" class="search-results">
       <template v-if="rows.length">
         <button
           v-for="row in rows"
@@ -134,7 +135,7 @@ onBeforeUnmount(() => {
       <button type="button" @click="closeResults">关闭</button>
     </div>
 
-    <div class="user-corner">
+    <div v-if="!isGuest" class="user-corner">
       <div class="user-chip">
         <span class="user-mark">{{ chipMark }}</span>
         <span class="user-chip-text">
