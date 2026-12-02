@@ -5,3 +5,11 @@ lib/
 lib64/
 config/config.json
 *.db
+.env
+storage/thumbs/
+
+# Vue frontend build output and dependencies
+frontend/node_modules/
+frontend/screenshots/
+frontend/.vite/
+static/dist/
