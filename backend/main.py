@@ -15,7 +15,7 @@ from typing import Any, List, Optional
 from backend.database import init_db, get_connection
 from backend.scanner import scan_directory, SUPPORTED_IMAGE_EXTS, SUPPORTED_VIDEO_EXTS
 from backend.thumbs import ensure_thumb, nearest_width
-from backend.ai import draft_event
+from backend.ai import PROVIDERS, ai_ready, ai_settings, draft_event, merge_ai_config, parse_temperature, probe_connection
 from backend.scan_jobs import scan_jobs
 from backend.oss_store import open_stored_file, upload_file, plaintext_secrets_in_config
 from backend.shares import create_share, delete_share, list_shares, read_share
@@ -27,7 +27,7 @@ from backend.archive import (
     list_stars, save_star, search_archive, set_asset_milestone, unlink_asset_person,
     update_event, update_milestone, update_person,
 )
-from backend.config_store import add_config, delete_config, load_config, set_config
+from backend.config_store import add_config, delete_config, get_config, load_config, set_config
 from backend.accounts import bind_request_user, clear_session_cookie, ensure_admin, login_user, logout_user, create_user, delete_user, list_users, register_user, require_admin, require_permission, require_user_id, reset_user_password, set_session_cookie, set_user_role, OPEN_PATHS, COOKIE
 
 app = FastAPI(title="Bygone (昔我) - Life Trajectory & Personal Memory Retrieval")
@@ -724,6 +724,77 @@ def api_link_asset_person(req: AssetPersonRequest):
     finally:
         conn.close()
     return {"status": "success"}
+
+
+class AiConfigWrite(BaseModel):
+    provider: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+    timeout: float | None = None
+    temperature: str | None = None
+
+
+def ai_config_payload():
+    settings = ai_settings()
+    return {
+        "provider": settings["provider"],
+        "base_url": settings["base_url"],
+        "model": settings["model"],
+        "timeout": settings["timeout"],
+        "temperature": "" if settings["temperature"] is None else settings["temperature"],
+        "has_key": bool(settings["api_key"]),
+        "ready": ai_ready(),
+        "presets": PROVIDERS,
+    }
+
+
+@app.get("/api/ai/config")
+def api_ai_config():
+    """The AI settings, with the key reduced to a yes/no flag."""
+    require_permission("config.manage")
+    return ai_config_payload()
+
+
+@app.put("/api/ai/config")
+def api_save_ai_config(req: AiConfigWrite):
+    """Merge one AI settings change into config.json. An empty key means "keep it"."""
+    require_permission("config.manage")
+    current = get_config("ai", {}) or {}
+    if not isinstance(current, dict):
+        current = {}
+    try:
+        merged = merge_ai_config(current, req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    set_config("ai", merged)
+    return ai_config_payload()
+
+
+@app.post("/api/ai/test")
+def api_test_ai(req: AiConfigWrite | None = None):
+    """Try the configured endpoint with the smallest possible request."""
+    require_permission("config.manage")
+    settings = ai_settings()
+    if req is not None:
+        if req.provider:
+            settings["provider"] = req.provider.strip().lower()
+        if req.base_url:
+            settings["base_url"] = req.base_url.strip().rstrip("/")
+        if req.model:
+            settings["model"] = req.model.strip()
+        if req.api_key and req.api_key.strip().lower() != "clear":
+            settings["api_key"] = req.api_key.strip()
+        if req.temperature is not None:
+            settings["temperature"] = parse_temperature(req.temperature)
+    if not settings["base_url"] or not settings["model"]:
+        raise HTTPException(status_code=400, detail="先填接口地址和模型名")
+    if not settings["api_key"]:
+        raise HTTPException(status_code=400, detail="先填密钥")
+    try:
+        return probe_connection(settings)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 @app.post("/api/ai/draft")

@@ -1,5 +1,8 @@
 import type {
   AiDraft,
+  AiProbe,
+  AiSettings,
+  AiSettingsWrite,
   Asset,
   FriendRow,
   FsListing,
@@ -126,6 +129,9 @@ export const api = {
 
   // AI draft from one sentence (local rules by default, an optional model refines it)
   aiDraft: (text: string) => request<AiDraft>('/api/ai/draft', send('POST', { text })),
+  getAiSettings: () => request<AiSettings>('/api/ai/config'),
+  saveAiSettings: (body: AiSettingsWrite) => request<AiSettings>('/api/ai/config', send('PUT', body)),
+  testAi: (body: AiSettingsWrite) => request<AiProbe>('/api/ai/test', send('POST', body)),
 
   // Filesystem browser (local app: the folder lives on this machine)
   fsList: (path = '') => request<FsListing>('/api/fs/list?path=' + encodeURIComponent(path)),

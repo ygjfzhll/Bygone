@@ -15,6 +15,7 @@ fields, the user edits and confirms, so no memory is fabricated silently.
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 
@@ -316,7 +317,63 @@ def ai_settings():
         "model": str(config.get("model") or preset.get("model") or "").strip(),
         "api_key": str(config.get("api_key") or "").strip(),
         "timeout": float(config.get("timeout") or 30),
+        "temperature": parse_temperature(config.get("temperature")),
     }
+
+
+def parse_temperature(value):
+    """None means "do not send temperature", which reasoning models require."""
+    if value is None or value == "":
+        return 0.2
+    if isinstance(value, str) and value.strip().lower() in {"off", "none", "null", "-"}:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.2
+
+
+def merge_ai_config(current, values):
+    """Fold one settings form into the stored ai section.
+
+    An empty api_key means "keep the saved one"; the literal "clear" removes it.
+    """
+    merged = dict(current or {})
+    for field in ("provider", "base_url", "model"):
+        value = values.get(field)
+        if value is not None:
+            merged[field] = str(value).strip()
+    temperature = values.get("temperature")
+    if temperature is not None:
+        text = str(temperature).strip()
+        if text.lower() in {"off", "none", "null", "-"}:
+            merged["temperature"] = "off"
+        elif text == "":
+            merged["temperature"] = ""
+        else:
+            try:
+                merged["temperature"] = float(text)
+            except (TypeError, ValueError):
+                raise ValueError("温度要是数字，或者 off")
+            if not 0 <= merged["temperature"] <= 2:
+                raise ValueError("温度要在 0 到 2 之间")
+    timeout = values.get("timeout")
+    if timeout is not None:
+        try:
+            timeout = float(timeout)
+        except (TypeError, ValueError):
+            raise ValueError("超时要是数字")
+        if not 1 <= timeout <= 300:
+            raise ValueError("超时要在 1 到 300 秒之间")
+        merged["timeout"] = timeout
+    key = values.get("api_key")
+    if key is not None and isinstance(key, str):
+        key = key.strip()
+        if key.lower() == "clear":
+            merged["api_key"] = ""
+        elif key:
+            merged["api_key"] = key
+    return merged
 
 
 def ai_ready():
@@ -347,20 +404,18 @@ AI_SYSTEM = (
 )
 
 
-def call_ai(text, timeout=20):
-    """OpenAI-compatible chat completion. Raises ValueError with a readable message."""
-    settings = ai_settings()
+def chat_completion(settings, messages, timeout=20, max_tokens=None):
+    """POST one OpenAI-compatible chat completion and return the message text."""
     key = settings["api_key"]
     if not key:
-        raise ValueError("AI 未配置：请在 config/config.json 的 ai.api_key 里填入密钥")
-    body = {
-        "model": settings["model"],
-        "temperature": 0.2,
-        "messages": [
-            {"role": "system", "content": AI_SYSTEM},
-            {"role": "user", "content": text},
-        ],
-    }
+        raise ValueError("AI 未配置：请先填入密钥")
+    body = {"model": settings["model"], "messages": messages}
+    temperature = settings.get("temperature")
+    if temperature is not None:
+        # Reasoning models (o1/o3/gpt-5) reject temperature, so it stays optional.
+        body["temperature"] = float(temperature)
+    if max_tokens:
+        body["max_tokens"] = int(max_tokens)
     request = urllib.request.Request(
         settings["base_url"] + "/chat/completions",
         data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
@@ -376,10 +431,40 @@ def call_ai(text, timeout=20):
     except Exception as exc:
         raise ValueError("AI 连接失败：%s" % exc)
     try:
-        content = payload["choices"][0]["message"]["content"]
+        return payload["choices"][0]["message"]["content"]
     except Exception:
         raise ValueError("AI 返回格式不对")
+
+
+def call_ai(text, timeout=20, settings=None):
+    """Ask the model to structure one sentence. Raises ValueError with a readable message."""
+    settings = settings or ai_settings()
+    content = chat_completion(
+        settings,
+        [
+            {"role": "system", "content": AI_SYSTEM},
+            {"role": "user", "content": text},
+        ],
+        timeout=timeout,
+    )
     return parse_ai_json(content)
+
+
+def probe_connection(settings=None, timeout=None):
+    """Send the smallest possible request so the user can check a key and endpoint."""
+    settings = settings or ai_settings()
+    started = time.time()
+    content = chat_completion(
+        settings,
+        [{"role": "user", "content": "ping"}],
+        timeout=timeout or min(settings.get("timeout") or 30, 20),
+        max_tokens=16,
+    )
+    return {
+        "ok": True,
+        "latency_ms": int((time.time() - started) * 1000),
+        "reply": (content or "").strip()[:40],
+    }
 
 
 def parse_ai_json(content):
@@ -460,7 +545,7 @@ def draft_event(text, persons=None):
         return local
 
     try:
-        refined = call_ai(text)
+        refined = call_ai(text, timeout=ai_settings()["timeout"])
     except ValueError as exc:
         local["notes"].append(str(exc) + "，已改用本地解析")
         local["engine"] = "local-fallback"

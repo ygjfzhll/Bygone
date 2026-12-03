@@ -159,6 +159,34 @@ export interface AiDraft {
   engine: 'local' | 'ai' | 'local-fallback'
 }
 
+export interface AiSettings {
+  provider: string
+  base_url: string
+  model: string
+  timeout: number
+  /** Empty string means "temperature is not sent" (reasoning models). */
+  temperature: number | ''
+  has_key: boolean
+  ready: boolean
+  presets: Record<string, { base_url: string; model: string }>
+}
+
+export interface AiSettingsWrite {
+  provider?: string
+  base_url?: string
+  model?: string
+  api_key?: string
+  timeout?: number
+  temperature?: string
+}
+
+export interface AiProbe {
+  ok: boolean
+  latency_ms?: number
+  reply?: string
+  error?: string
+}
+
 export interface SharedPayload {
   owner_name: string
   start_date: string | null

@@ -2,7 +2,7 @@ __pycache__/
 *.pyc
 /bin/
 /lib/
-/lib64/
+/lib64
 config/config.json
 *.db
 .env

@@ -4,6 +4,7 @@ import { api } from '../lib/api'
 import { EMOTION_OPTIONS, EVENT_CATEGORIES, MILESTONE_CATEGORIES } from '../lib/constants'
 import { loadAll, state } from '../lib/store'
 import type { AiDraft, AiDraftItem } from '../lib/types'
+import AiSettings from './AiSettings.vue'
 
 const emit = defineEmits<{ close: [] }>()
 
@@ -27,6 +28,8 @@ const ready = ref(false)
 const kind = ref<AiDraft['kind']>('event')
 const items = ref<DraftForm[]>([])
 const notes = ref<string[]>([])
+const settingsOpen = ref(false)
+const canEditSettings = computed(() => Boolean(state.me?.is_admin))
 
 const persons = computed(() => state.persons || [])
 const canSave = computed(
@@ -109,6 +112,11 @@ function removeItem(index: number): void {
   if (!items.value.length) ready.value = false
 }
 
+function onSettingsSaved(): void {
+  settingsOpen.value = false
+  status.value = '模型设置已保存，下一句话会用它整理。'
+}
+
 async function save(): Promise<void> {
   if (!canSave.value) {
     status.value = '每一件事都要有名字和日期，才能放到星空上'
@@ -160,7 +168,10 @@ async function save(): Promise<void> {
             <strong>智能轨迹生成</strong>
             <span class="ai-dialog-sub">写一句话，剩下的交给它</span>
           </div>
-          <button type="button" class="ai-close" @click="emit('close')" aria-label="关闭">×</button>
+          <div class="ai-head-tools">
+            <button v-if="canEditSettings" type="button" class="ai-link" @click="settingsOpen = true">模型设置</button>
+            <button type="button" class="ai-close" @click="emit('close')" aria-label="关闭">×</button>
+          </div>
         </div>
 
         <label class="ai-field">
@@ -251,5 +262,6 @@ async function save(): Promise<void> {
         </template>
       </section>
     </div>
+    <AiSettings v-if="settingsOpen" @close="settingsOpen = false" @saved="onSettingsSaved" />
   </Teleport>
 </template>

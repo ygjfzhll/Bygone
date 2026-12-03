@@ -1134,3 +1134,109 @@ header { padding: 26px 32px 0; }
   color: var(--cyan);
   background: rgba(125, 211, 252, 0.12);
 }
+
+/* --- AI settings sheet: same glass surface as the drafting dialog --- */
+.ai-settings {
+  width: min(460px, calc(100vw - 32px));
+}
+.ai-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ai-link {
+  border: 1px solid var(--panel-line);
+  background: transparent;
+  color: var(--ink-mute);
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color 0.18s ease, border-color 0.18s ease;
+}
+.ai-link:hover {
+  color: var(--cyan);
+  border-color: rgba(125, 211, 252, 0.4);
+}
+.ai-key-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.ai-key-row input {
+  flex: 1;
+}
+.ai-mini {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--panel-line);
+  background: transparent;
+  color: var(--ink-mute);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ai-mini:hover { color: var(--ink); }
+.ai-settings input[type='number'] { width: 100%; }
+.ai-error {
+  margin: 0;
+  font-size: 12px;
+  color: rgba(248, 113, 113, 0.9);
+  line-height: 1.6;
+}
+.ai-settings-actions {
+  margin-top: 4px;
+  display: flex;
+  gap: 8px;
+}
+.ai-settings-actions button {
+  flex: 1;
+  height: 38px;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.ai-settings-actions .ai-ghost {
+  background: transparent;
+  border: 1px solid var(--panel-line);
+  color: var(--ink);
+}
+.ai-settings-actions .ai-ghost:hover { border-color: rgba(125, 211, 252, 0.4); }
+.ai-settings-actions .ai-primary { border: none; }
+.ai-settings-actions .ai-cancel {
+  background: transparent;
+  border: 1px solid var(--panel-line);
+  color: var(--ink-mute);
+}
+
+/* Settings sheet: title on its own line so it never wraps mid-word. */
+.ai-settings .ai-dialog-head {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 26px;
+}
+.ai-settings .ai-dialog-head strong {
+  white-space: nowrap;
+  font-size: 15px;
+}
+.ai-settings .ai-dialog-sub {
+  display: block;
+  white-space: normal;
+  line-height: 1.5;
+}
+.ai-settings .ai-close {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+.ai-settings .ai-settings-actions .ai-tonal {
+  background: rgba(125, 211, 252, 0.14);
+  color: var(--cyan);
+  border: 1px solid rgba(125, 211, 252, 0.35);
+}
