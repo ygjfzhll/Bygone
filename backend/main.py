@@ -9,7 +9,7 @@ from PIL import Image, ImageOps
 from fastapi import FastAPI, File, Form, HTTPException, Body, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 from typing import Any, List, Optional
 from backend.database import init_db, get_connection
@@ -1087,9 +1087,23 @@ if os.path.exists("static"):
     def read_index():
         # The Vue client is the app now. The old single-file client stays
         # reachable at /legacy until it is removed. no-store keeps a fresh build
-        # from being served with an asset hash the browser no longer has.
+        # from being served with an asset hash the browser no longer has, and the
+        # stylesheet carries its mtime so a redesigned style.css is not masked by
+        # a cached copy.
         if os.path.exists(VUE_INDEX):
-            return FileResponse(VUE_INDEX, headers={"Cache-Control": "no-store"})
+            with open(VUE_INDEX, "r", encoding="utf-8") as handle:
+                html = handle.read()
+            try:
+                version = int(os.path.getmtime(os.path.join("static", "style.css")))
+            except OSError:
+                version = 0
+            html = html.replace(
+                'href="/static/style.css"',
+                'href="/static/style.css?v=%d"' % version,
+            )
+            return HTMLResponse(
+                html, headers={"Cache-Control": "no-store, must-revalidate"}
+            )
         return FileResponse(LEGACY_INDEX)
 
     @app.get("/legacy")

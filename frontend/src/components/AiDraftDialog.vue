@@ -86,47 +86,91 @@ async function save(): Promise<void> {
 </script>
 
 <template>
-  <div class="folder-picker-backdrop" @click.self="emit('close')">
-    <section class="ai-dialog">
-      <div class="ai-dialog-head">
-        <strong>智能轨迹生成</strong>
-        <button type="button" @click="emit('close')">关闭</button>
-      </div>
-      <p class="ai-dialog-hint">写一句话，剩下的交给它。比如「2008 年夏天，我和陈默在学校后墙翻出去，被班主任罚站，那天特别开心」。只发送这句话，不发照片。</p>
-      <textarea v-model="text" rows="3" placeholder="那天发生了什么？"></textarea>
-      <div class="row-actions">
-        <button type="button" :disabled="busy" @click="generate">{{ busy ? '整理中…' : '生成草稿' }}</button>
-      </div>
-      <div v-if="status" class="status-msg">{{ status }}</div>
-
-      <template v-if="ready">
-        <div class="form-grid">
-          <input v-model="form.title" placeholder="这段经历的名字">
-          <select v-model="form.category">
-            <option v-for="item in EVENT_CATEGORIES" :key="item.value" :value="item.value">{{ item.label }}</option>
-          </select>
-          <input v-model="form.event_date" type="date" title="开始日期">
-          <select v-model="form.emotion">
-            <option v-for="item in EMOTION_OPTIONS" :key="item.value" :value="item.value">{{ item.label }}</option>
-          </select>
-          <input v-model="form.place_name" placeholder="地点（只有你确实知道时才填）">
-          <textarea v-model="form.summary" rows="2" placeholder="发生了什么"></textarea>
-          <textarea v-model="form.insight" rows="2" placeholder="当时怎么面对，留下什么感悟"></textarea>
+  <Teleport to="body">
+    <div class="sheet-backdrop" @click.self="emit('close')">
+      <section class="ai-dialog">
+        <div class="ai-dialog-head">
+          <div>
+            <strong>智能轨迹生成</strong>
+            <span class="ai-dialog-sub">写一句话，剩下的交给它</span>
+          </div>
+          <button type="button" class="ai-close" @click="emit('close')" aria-label="关闭">×</button>
         </div>
 
-        <div v-if="state.persons.length" class="person-choices">
-          <label v-for="person in state.persons" :key="person.id" class="check-pill">
+      <label class="ai-field">
+        <span>那天发生了什么</span>
+        <textarea
+          v-model="text"
+          rows="3"
+          placeholder="比如：2015 年冬天，我和老周在城西租了个小房子做第一个项目，穷得天天吃泡面"
+        ></textarea>
+      </label>
+
+      <button type="button" class="ai-primary" :disabled="busy" @click="generate">
+        {{ busy ? '正在整理…' : '生成草稿' }}
+      </button>
+
+      <p v-if="status" class="ai-status">{{ status }}</p>
+
+      <template v-if="ready">
+        <div class="ai-divider"><span>草稿</span><em>确认后再放到星空上</em></div>
+
+        <label class="ai-field">
+          <span>名字</span>
+          <input v-model="form.title" placeholder="这段经历的名字">
+        </label>
+
+        <div class="ai-pair">
+          <label class="ai-field">
+            <span>类别</span>
+            <select v-model="form.category">
+              <option v-for="item in EVENT_CATEGORIES" :key="item.value" :value="item.value">{{ item.label }}</option>
+            </select>
+          </label>
+          <label class="ai-field">
+            <span>日期</span>
+            <input v-model="form.event_date" type="date">
+          </label>
+        </div>
+
+        <div class="ai-pair">
+          <label class="ai-field">
+            <span>地点</span>
+            <input v-model="form.place_name" placeholder="不确定就留空">
+          </label>
+          <label class="ai-field">
+            <span>心情</span>
+            <select v-model="form.emotion">
+              <option v-for="item in EMOTION_OPTIONS" :key="item.value" :value="item.value">{{ item.label }}</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="ai-field">
+          <span>发生了什么</span>
+          <textarea v-model="form.summary" rows="2" placeholder="用一两句话记下来"></textarea>
+        </label>
+
+        <label class="ai-field">
+          <span>留下的感悟</span>
+          <textarea v-model="form.insight" rows="2" placeholder="当时怎么面对，留下什么"></textarea>
+        </label>
+
+        <div v-if="state.persons.length" class="ai-people">
+          <span class="ai-people-label">同行的人</span>
+          <label v-for="person in state.persons" :key="person.id" class="ai-chip">
             <input v-model="personIds" type="checkbox" :value="person.id">
             {{ person.name }}
           </label>
         </div>
 
-        <div class="row-actions">
-          <button type="button" :disabled="busy || !canSave" @click="save">放到星空上</button>
-          <button type="button" class="ai-cancel" @click="emit('close')">取消</button>
+        <div class="ai-actions">
+          <button type="button" class="ai-primary" :disabled="busy || !canSave" @click="save">放到星空上</button>
+          <button type="button" class="ai-ghost" @click="emit('close')">取消</button>
         </div>
-        <p v-if="!canSave" class="ai-dialog-hint">名字和时间是必填项，改好再保存。</p>
+        <p v-if="!canSave" class="ai-hint">名字和日期是必填项。</p>
       </template>
-    </section>
-  </div>
+      </section>
+    </div>
+  </Teleport>
 </template>

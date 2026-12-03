@@ -867,3 +867,209 @@ header {
   .user-chip-text small { display: none; }
   .memory-sheet { left: 12px; right: 12px; bottom: 12px; }
 }
+
+/* ------------------------------------------------------------------
+   Design pass: one quiet night-time surface language for every overlay.
+   Appended last so it wins over the per-component rules above.
+   ------------------------------------------------------------------ */
+:root {
+  --panel: rgba(11, 16, 27, 0.9);
+  --panel-solid: #0b101b;
+  --panel-line: rgba(148, 163, 184, 0.16);
+  --panel-line-strong: rgba(148, 163, 184, 0.3);
+  --field-bg: rgba(6, 10, 18, 0.7);
+  --ink: #eef2f7;
+  --ink-soft: rgba(226, 232, 240, 0.66);
+  --ink-mute: rgba(148, 163, 184, 0.66);
+  --cyan: #7dd3fc;
+  --amber: #f4d693;
+  --shadow-panel: 0 30px 80px -30px rgba(2, 6, 18, 0.95), 0 1px 0 rgba(255, 255, 255, 0.05) inset;
+  --ring: 0 0 0 3px rgba(125, 211, 252, 0.16);
+}
+
+/* Fields: one height, one border, one focus ring, everywhere. */
+.form-grid input, .form-grid select, .form-grid textarea,
+.ai-dialog input, .ai-dialog select, .ai-dialog textarea,
+.node-editor input, .node-editor select,
+.folder-picker input, .account-card input, .welcome-card input,
+.scan-form input, .search-form input, .profile-form input {
+  box-sizing: border-box;
+  background: var(--field-bg);
+  border: 1px solid var(--panel-line);
+  border-radius: 10px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  padding: 10px 12px;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+}
+.form-grid input:hover, .form-grid select:hover, .ai-dialog input:hover, .ai-dialog select:hover,
+.node-editor input:hover, .folder-picker input:hover, .account-card input:hover, .welcome-card input:hover {
+  border-color: var(--panel-line-strong);
+}
+.form-grid input:focus, .form-grid select:focus, .form-grid textarea:focus,
+.ai-dialog input:focus, .ai-dialog select:focus, .ai-dialog textarea:focus,
+.node-editor input:focus, .node-editor select:focus,
+.folder-picker input:focus, .account-card input:focus, .welcome-card input:focus,
+.scan-form input:focus, .search-form input:focus {
+  outline: none;
+  border-color: rgba(125, 211, 252, 0.55);
+  box-shadow: var(--ring);
+}
+input::placeholder, textarea::placeholder { color: rgba(148, 163, 184, 0.45); }
+
+/* Header: quieter chrome, clearer hierarchy. */
+header { padding: 26px 32px 0; }
+.brand h1 { letter-spacing: 0.02em; }
+.brand p { letter-spacing: 0.34em; font-size: 11px; color: rgba(148, 163, 184, 0.55); margin-top: 6px; }
+.user-corner { gap: 10px; }
+.edit-toggle {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  letter-spacing: 0.06em;
+  transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+.edit-toggle:hover { color: var(--ink); border-color: var(--panel-line); background: rgba(15, 23, 42, 0.5); }
+.edit-toggle[aria-expanded="true"] { background: var(--accent-color); color: #0b101b; border-color: transparent; }
+.user-chip { background: transparent; border: none; padding: 0 6px; }
+.user-mark {
+  width: auto; height: auto; background: transparent; border-radius: 0;
+  color: var(--amber); font-size: 17px; letter-spacing: 0.1em;
+}
+.ai-entry {
+  height: 32px; padding: 0 14px; border-radius: 999px;
+  border: 1px solid rgba(244, 214, 147, 0.26);
+  background: rgba(244, 214, 147, 0.06);
+  color: var(--amber); font-size: 12.5px; letter-spacing: 0.08em;
+  cursor: pointer; transition: background 0.18s ease, border-color 0.18s ease;
+}
+.ai-entry:hover { background: rgba(244, 214, 147, 0.13); border-color: rgba(244, 214, 147, 0.45); }
+
+/* Every overlay shares this surface. */
+.editor-drawer, .search-results, .node-editor, .folder-picker, .welcome-card, .ai-dialog {
+  background: var(--panel);
+  border: 1px solid var(--panel-line);
+  border-radius: 16px;
+  box-shadow: var(--shadow-panel);
+  backdrop-filter: blur(18px) saturate(120%);
+  -webkit-backdrop-filter: blur(18px) saturate(120%);
+}
+.editor-drawer { padding: 6px; border-radius: 18px; }
+.editor-drawer .card { background: transparent; border: none; border-radius: 12px; padding: 14px 16px; }
+.editor-drawer .card + .card { border-top: 1px solid rgba(148, 163, 184, 0.1); }
+.editor-drawer summary { letter-spacing: 0.04em; color: var(--ink); }
+.editor-drawer details[open] summary { color: var(--amber); }
+
+.sheet-backdrop, .folder-picker-backdrop, .account-gate {
+  background: rgba(4, 7, 14, 0.62);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.account-card { background: var(--panel); border: 1px solid var(--panel-line); border-radius: 18px; box-shadow: var(--shadow-panel); }
+
+/* AI dialog */
+.ai-dialog {
+  width: min(520px, calc(100vw - 32px));
+  max-height: min(86vh, 760px);
+  overflow: auto;
+  padding: 22px 22px 18px;
+  display: grid;
+  gap: 12px;
+  color: var(--ink);
+  font-size: 13px;
+}
+.ai-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.ai-dialog-head strong { display: block; font-size: 16px; font-weight: 500; letter-spacing: 0.06em; }
+.ai-dialog-sub { display: block; margin-top: 4px; font-size: 12px; color: var(--ink-mute); letter-spacing: 0.04em; }
+.ai-close {
+  width: 28px; height: 28px; border-radius: 50%;
+  border: 1px solid transparent; background: transparent;
+  color: var(--ink-mute); font-size: 18px; line-height: 1; cursor: pointer;
+  transition: color 0.18s ease, background 0.18s ease;
+}
+.ai-close:hover { color: var(--ink); background: rgba(148, 163, 184, 0.12); }
+.ai-field { display: grid; gap: 6px; }
+.ai-field > span { font-size: 11px; letter-spacing: 0.14em; color: var(--ink-mute); }
+.ai-field textarea { resize: vertical; line-height: 1.65; }
+.ai-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ai-primary {
+  height: 40px; border: none; border-radius: 10px; cursor: pointer;
+  background: linear-gradient(180deg, #8fdcff, #4cc3f7);
+  color: #06121d; font: inherit; font-weight: 600; letter-spacing: 0.06em;
+  transition: filter 0.18s ease, opacity 0.18s ease;
+}
+.ai-primary:hover { filter: brightness(1.06); }
+.ai-primary:disabled { opacity: 0.45; cursor: default; filter: none; }
+.ai-ghost {
+  height: 40px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--panel-line-strong); background: transparent;
+  color: var(--ink-soft); font: inherit; letter-spacing: 0.06em;
+}
+.ai-ghost:hover { color: var(--ink); border-color: rgba(148, 163, 184, 0.5); }
+.ai-status { margin: 0; font-size: 12px; color: var(--ink-soft); line-height: 1.6; }
+.ai-hint { margin: 0; font-size: 12px; color: rgba(248, 113, 113, 0.85); }
+.ai-divider { display: flex; align-items: center; gap: 10px; margin-top: 2px; }
+.ai-divider span { font-size: 11px; letter-spacing: 0.22em; color: var(--amber); }
+.ai-divider em { font-style: normal; font-size: 11px; color: var(--ink-mute); }
+.ai-divider::after { content: ""; flex: 1; height: 1px; background: rgba(148, 163, 184, 0.14); }
+.ai-people { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ai-people-label { font-size: 11px; letter-spacing: 0.14em; color: var(--ink-mute); margin-right: 2px; }
+.ai-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--panel-line); background: transparent;
+  color: var(--ink-soft); font-size: 12px;
+}
+.ai-chip:has(input:checked) { border-color: rgba(125, 211, 252, 0.5); color: var(--cyan); background: rgba(125, 211, 252, 0.08); }
+.ai-chip input { margin: 0; accent-color: var(--cyan); }
+.ai-actions { display: flex; gap: 8px; margin-top: 2px; }
+.ai-actions .ai-primary { flex: 1 1 auto; }
+.ai-actions .ai-ghost { flex: 0 0 112px; }
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+/* Node editor / folder picker / account gate share the same button rhythm. */
+.node-editor .row-actions,
+.folder-picker .row-actions,
+.account-card .row-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.node-editor .row-actions button,
+.folder-picker .row-actions button,
+.account-card .row-actions button {
+  flex: 1 1 0;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--panel-line);
+  background: var(--field-bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.node-editor .row-actions button:hover,
+.folder-picker .row-actions button:hover,
+.account-card .row-actions button:hover { background: rgba(148, 163, 184, 0.14); }
+.node-editor .row-actions button:first-child,
+.account-card .row-actions button:first-child {
+  background: var(--cyan);
+  border-color: transparent;
+  color: #06121d;
+  font-weight: 600;
+}
+.node-editor .row-actions button:first-child:hover,
+.account-card .row-actions button:first-child:hover { background: #a5e3ff; }

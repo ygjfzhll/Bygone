@@ -89,7 +89,7 @@ function skipPhotos(): void {
 
 <template>
   <section v-if="visible" class="welcome-card">
-    <p class="welcome-step">第 {{ step === 'profile' ? '一' : '二' }} 步 / 共两步</p>
+    <p class="welcome-step">{{ step === 'profile' ? '第一步 / 共两步' : '第二步 / 共两步' }}</p>
 
     <template v-if="step === 'profile'">
       <h2>先让星空认出你</h2>
