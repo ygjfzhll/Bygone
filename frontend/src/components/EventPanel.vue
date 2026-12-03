@@ -21,43 +21,6 @@ const personIds = ref<number[]>([])
 const editingId = ref<number | null>(null)
 const status = ref('')
 
-// One sentence in, an editable draft out. Local rules by default; an optional
-// configured model may refine it. The user still presses 保存.
-const aiText = ref('')
-const aiBusy = ref(false)
-const aiStatus = ref('')
-
-async function generateDraft(): Promise<void> {
-  const text = aiText.value.trim()
-  if (!text) {
-    aiStatus.value = '先写一句话'
-    return
-  }
-  aiBusy.value = true
-  aiStatus.value = '正在整理…'
-  try {
-    const draft = await api.aiDraft(text)
-    form.title = draft.title || form.title
-    form.category = draft.category || 'other'
-    form.event_date = (draft.event_date || '').slice(0, 10)
-    form.end_date = (draft.end_date || '').slice(0, 10)
-    form.emotion = draft.emotion || 'unspecified'
-    form.place_name = draft.place_name || ''
-    form.summary = draft.summary || text
-    form.insight = draft.insight || ''
-    personIds.value = draft.person_ids || []
-    const engine = draft.engine === 'ai'
-      ? 'AI 整理完成'
-      : draft.engine === 'local-fallback' ? 'AI 不可用，已改用本地解析' : '本地解析完成'
-    const notes = draft.notes && draft.notes.length ? '（' + draft.notes.join('；') + '）' : ''
-    aiStatus.value = engine + '，已填入下方，确认后再点保存。' + notes
-  } catch (error) {
-    aiStatus.value = '生成失败：' + (error as Error).message
-  } finally {
-    aiBusy.value = false
-  }
-}
-
 const submitLabel = computed(() => (editingId.value ? '保存修改' : '放到星空上'))
 
 function resetForm(): void {
@@ -151,16 +114,6 @@ watch(
 </script>
 
 <template>
-  <details class="ai-draft">
-    <summary>用一句话生成</summary>
-    <p class="hint">比如「2008 年夏天，我和陈默在学校后墙翻出去，被班主任罚站，那天特别开心」。只发送你写的这句话，不发照片。</p>
-    <textarea v-model="aiText" rows="3" placeholder="写一段经历，自动整理成字段"></textarea>
-    <div class="row-actions">
-      <button type="button" :disabled="aiBusy" @click="generateDraft">{{ aiBusy ? '整理中…' : '生成草稿' }}</button>
-    </div>
-    <div class="status-msg">{{ aiStatus }}</div>
-  </details>
-
   <p class="hint">上学、交友、工作、结婚、生子，以及当时的心情。只保存你写下的文字。</p>
   <div class="form-grid">
     <input v-model="form.title" placeholder="这段经历的名字">

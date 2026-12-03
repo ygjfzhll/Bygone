@@ -720,15 +720,36 @@ header {
 .welcome-foot { margin: 2px 0 0; font-size: 12px; color: rgba(148, 163, 184, 0.8); }
 .welcome-link { background: none; border: none; color: var(--accent-color); cursor: pointer; font: inherit; padding: 0; }
 
-/* "One sentence in, a draft out": local parsing, optional model refinement. */
-.ai-draft { margin-bottom: 10px; }
-.ai-draft summary { cursor: pointer; font-size: 13px; color: #fde68a; }
-.ai-draft textarea {
-  width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px 10px;
+/* Header entry: one sentence in, an editable draft out, next to 我. */
+.ai-entry { color: rgba(253, 230, 138, 0.85); }
+.ai-entry:hover { color: #fde68a; }
+.ai-dialog {
+  width: min(520px, calc(100vw - 32px));
+  max-height: min(84vh, 720px); overflow: auto;
+  display: grid; gap: 10px; padding: 18px; border-radius: 16px;
+  background: rgba(12, 16, 28, 0.98); color: #f8fafc;
+  border: 1px solid rgba(226, 232, 240, 0.18);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  font-size: 13px;
+}
+.ai-dialog-head { display: flex; align-items: center; justify-content: space-between; }
+.ai-dialog-head strong { font-size: 14px; font-weight: 500; letter-spacing: 0.06em; }
+.ai-dialog-head button { background: transparent; color: rgba(226, 232, 240, 0.7); border: none; cursor: pointer; font: inherit; }
+.ai-dialog-hint { margin: 0; color: rgba(226, 232, 240, 0.55); font-size: 12px; line-height: 1.6; }
+.ai-dialog textarea,
+.ai-dialog .form-grid textarea {
+  width: 100%; box-sizing: border-box; padding: 8px 10px;
   border-radius: 10px; border: 1px solid var(--border-color);
   background: #0f172a; color: var(--text-primary); font: inherit; font-size: 13px; resize: vertical;
+  grid-column: 1 / -1;
 }
-.ai-draft .row-actions { margin-top: 8px; }
+.ai-dialog .row-actions { display: flex; gap: 8px; }
+.ai-dialog .row-actions button {
+  flex: 1 1 0; height: 38px; border: none; border-radius: 8px; cursor: pointer;
+  background: var(--accent-color); color: #0f172a; font: inherit; font-weight: 600;
+}
+.ai-dialog .row-actions button:disabled { opacity: 0.55; cursor: default; }
+.ai-dialog .row-actions .ai-cancel { background: transparent; color: var(--text-secondary); border: 1px solid var(--border-color); }
 .account-cancel {
   margin-top: 2px; background: none; border: none; cursor: pointer; font: inherit;
   color: rgba(148, 163, 184, 0.85); text-decoration: underline;

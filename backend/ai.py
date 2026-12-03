@@ -307,8 +307,12 @@ def draft_event(text, persons=None):
     merged["engine"] = "ai"
     for field in ("title", "category", "event_date", "end_date", "emotion", "place_name", "summary", "insight"):
         value = refined.get(field)
-        if isinstance(value, str) and value.strip():
-            merged[field] = value.strip()
+        if not isinstance(value, str) or not value.strip():
+            continue
+        # A bare year is not a title; keep the sentence-derived one instead.
+        if field == "title" and re.fullmatch(r"\d{4}(-\d{1,2}(-\d{1,2})?)?", value.strip()):
+            continue
+        merged[field] = value.strip()
     if merged["category"] not in {item for item, _ in CATEGORY_RULES} | {"death"}:
         merged["category"] = local["category"]
     if merged["emotion"] not in {item for item, _ in EMOTION_RULES} | {"unspecified"}:

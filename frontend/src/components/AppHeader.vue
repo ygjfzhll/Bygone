@@ -4,6 +4,7 @@ import { api } from '../lib/api'
 import { bus, jumpToStar, openEditor } from '../lib/bus'
 import { searchMemory, state } from '../lib/store'
 import type { SearchRow } from '../lib/types'
+import AiDraftDialog from './AiDraftDialog.vue'
 import EditorDrawer from './EditorDrawer.vue'
 
 const query = ref('')
@@ -11,6 +12,7 @@ const rows = ref<SearchRow[]>([])
 const searched = ref(false)
 const searching = ref(false)
 const resultsOpen = ref(false)
+const aiOpen = ref(false)
 
 const isShare = computed(() => state.mode === 'share')
 const isGuest = computed(() => state.mode === 'guest')
@@ -71,6 +73,7 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     openEditor(false)
     resultsOpen.value = false
+    aiOpen.value = false
   }
 }
 
@@ -116,6 +119,12 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="!isGuest" class="user-corner">
+      <button
+        v-if="!isShare"
+        type="button"
+        class="edit-toggle ai-entry"
+        @click="aiOpen = true"
+      >智能轨迹生成</button>
       <!-- The corner shows nothing identifying: no name, no birth details. -->
       <div class="user-chip">
         <span class="user-mark">我</span>
@@ -134,6 +143,7 @@ onBeforeUnmount(() => {
         @click="openEditor()"
       >{{ bus.editorOpen ? '收起' : '编辑' }}</button>
       <EditorDrawer v-if="bus.editorOpen && !isShare" :is-admin="isAdmin" />
+      <AiDraftDialog v-if="aiOpen" @close="aiOpen = false" />
     </div>
   </header>
 </template>
