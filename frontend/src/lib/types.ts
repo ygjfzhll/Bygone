@@ -136,6 +136,22 @@ export interface MilestoneSuggestion {
   description: string | null
 }
 
+/** A draft produced from one sentence; the user edits it before saving. */
+export interface AiDraft {
+  title: string
+  category: string
+  event_date: string | null
+  end_date: string | null
+  emotion: string
+  place_name: string | null
+  summary: string | null
+  insight: string | null
+  person_ids: number[]
+  person_names: string[]
+  notes: string[]
+  engine: 'local' | 'ai' | 'local-fallback'
+}
+
 export interface SharedPayload {
   owner_name: string
   start_date: string | null

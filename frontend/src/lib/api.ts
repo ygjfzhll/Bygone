@@ -1,4 +1,5 @@
 import type {
+  AiDraft,
   Asset,
   FriendRow,
   FsListing,
@@ -122,6 +123,9 @@ export const api = {
   /** Cached server-side preview; falls back to the original when generation fails. */
   thumbUrl: (path: string, width = 480) =>
     '/api/media/thumb?path=' + encodeURIComponent(path) + '&w=' + width,
+
+  // AI draft from one sentence (local rules by default, an optional model refines it)
+  aiDraft: (text: string) => request<AiDraft>('/api/ai/draft', send('POST', { text })),
 
   // Filesystem browser (local app: the folder lives on this machine)
   fsList: (path = '') => request<FsListing>('/api/fs/list?path=' + encodeURIComponent(path)),

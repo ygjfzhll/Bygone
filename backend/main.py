@@ -15,6 +15,7 @@ from typing import Any, List, Optional
 from backend.database import init_db, get_connection
 from backend.scanner import scan_directory, SUPPORTED_IMAGE_EXTS, SUPPORTED_VIDEO_EXTS
 from backend.thumbs import ensure_thumb, nearest_width
+from backend.ai import draft_event
 from backend.scan_jobs import scan_jobs
 from backend.oss_store import open_stored_file, upload_file, plaintext_secrets_in_config
 from backend.shares import create_share, delete_share, list_shares, read_share
@@ -33,6 +34,9 @@ app = FastAPI(title="Bygone (昔我) - Life Trajectory & Personal Memory Retriev
 
 class ScanRequest(BaseModel):
     folder_path: str
+
+class DraftRequest(BaseModel):
+    text: str
 
 class ProfileRequest(BaseModel):
     name: str
@@ -715,6 +719,28 @@ def api_link_asset_person(req: AssetPersonRequest):
     finally:
         conn.close()
     return {"status": "success"}
+
+
+@app.post("/api/ai/draft")
+def api_ai_draft(req: DraftRequest):
+    """Turn a sentence into an editable event draft. Nothing is saved here."""
+    user_id = require_user_id()
+    text = (req.text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="先写一句话")
+    if len(text) > 2000:
+        raise HTTPException(status_code=400, detail="一次写太长了，请分成几段")
+
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, name FROM persons WHERE user_id = %s", (user_id,))
+    persons = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+
+    try:
+        return draft_event(text, persons)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.get("/api/events")

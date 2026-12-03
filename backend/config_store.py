@@ -12,6 +12,15 @@ DEFAULTS = {
         "oss_access_key_id": "",
         "oss_access_key_secret": "",
     },
+    # Off by default: the product promises that memories stay on this machine.
+    # Turning this on sends the typed sentence (never photos or coordinates) to
+    # that endpoint. The API key comes from BYGONE_AI_API_KEY, never from here.
+    "ai": {
+        "provider": "off",
+        "base_url": "",
+        "model": "",
+        "timeout": 20,
+    },
 }
 
 

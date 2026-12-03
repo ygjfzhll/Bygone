@@ -719,6 +719,16 @@ header {
 .welcome-progress { margin: 0; font-size: 12px; color: rgba(253, 230, 138, 0.9); }
 .welcome-foot { margin: 2px 0 0; font-size: 12px; color: rgba(148, 163, 184, 0.8); }
 .welcome-link { background: none; border: none; color: var(--accent-color); cursor: pointer; font: inherit; padding: 0; }
+
+/* "One sentence in, a draft out": local parsing, optional model refinement. */
+.ai-draft { margin-bottom: 10px; }
+.ai-draft summary { cursor: pointer; font-size: 13px; color: #fde68a; }
+.ai-draft textarea {
+  width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px 10px;
+  border-radius: 10px; border: 1px solid var(--border-color);
+  background: #0f172a; color: var(--text-primary); font: inherit; font-size: 13px; resize: vertical;
+}
+.ai-draft .row-actions { margin-top: 8px; }
 .account-cancel {
   margin-top: 2px; background: none; border: none; cursor: pointer; font: inherit;
   color: rgba(148, 163, 184, 0.85); text-decoration: underline;
