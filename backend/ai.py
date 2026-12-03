@@ -20,8 +20,6 @@ import urllib.request
 
 from backend.config_store import get_config
 
-ENV_AI_KEY = "BYGONE_AI_API_KEY"
-
 CATEGORY_RULES = (
     ("birth", ("出生", "生于", "降生")),
     ("kindergarten", ("幼儿园",)),
@@ -208,13 +206,19 @@ def ai_settings():
         "provider": str(config.get("provider") or "off"),
         "base_url": str(config.get("base_url") or "").strip().rstrip("/"),
         "model": str(config.get("model") or "").strip(),
+        "api_key": str(config.get("api_key") or "").strip(),
         "timeout": float(config.get("timeout") or 20),
     }
 
 
 def ai_ready():
     settings = ai_settings()
-    return settings["provider"] not in ("", "off") and bool(settings["base_url"]) and bool(settings["model"]) and bool(os.environ.get(ENV_AI_KEY))
+    return (
+        settings["provider"] not in ("", "off")
+        and bool(settings["base_url"])
+        and bool(settings["model"])
+        and bool(settings["api_key"])
+    )
 
 
 AI_SYSTEM = (
@@ -232,9 +236,9 @@ AI_SYSTEM = (
 def call_ai(text, timeout=20):
     """OpenAI-compatible chat completion. Raises ValueError with a readable message."""
     settings = ai_settings()
-    key = os.environ.get(ENV_AI_KEY, "")
+    key = settings["api_key"]
     if not key:
-        raise ValueError("AI 未配置：请设置环境变量 " + ENV_AI_KEY)
+        raise ValueError("AI 未配置：请在 config/config.json 的 ai.api_key 里填入密钥")
     body = {
         "model": settings["model"],
         "temperature": 0.2,

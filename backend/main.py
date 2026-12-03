@@ -133,6 +133,11 @@ def public_config():
             if storage.get("oss_access_key_secret"):
                 storage["oss_access_key_secret"] = ""
             hidden[key] = storage
+        elif key == "ai" and isinstance(value, dict):
+            ai_config = dict(value)
+            if ai_config.get("api_key"):
+                ai_config["api_key"] = ""
+            hidden[key] = ai_config
         else:
             hidden[key] = value
     return hidden

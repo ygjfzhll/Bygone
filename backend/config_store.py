@@ -14,11 +14,12 @@ DEFAULTS = {
     },
     # Off by default: the product promises that memories stay on this machine.
     # Turning this on sends the typed sentence (never photos or coordinates) to
-    # that endpoint. The API key comes from BYGONE_AI_API_KEY, never from here.
+    # that endpoint. config.json is gitignored, so the key stays local.
     "ai": {
         "provider": "off",
         "base_url": "",
         "model": "",
+        "api_key": "",
         "timeout": 20,
     },
 }

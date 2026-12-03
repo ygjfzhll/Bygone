@@ -27,10 +27,9 @@ JSON_BODY = json.dumps({"choices": [{"message": {"content": json.dumps({
     "summary": "和陈默翻院墙，被班主任罚站。",
     "insight": "有些朋友是一起挨罚认识的。",
 }, ensure_ascii=False)}}]})
-CONFIG.write(json.dumps({"database_dsn": "unused", "ai": {"provider": "openai", "base_url": "http://127.0.0.1:0", "model": "test", "timeout": 5}}))
+CONFIG.write(json.dumps({"database_dsn": "unused", "ai": {"provider": "openai", "base_url": "http://127.0.0.1:0", "model": "test", "api_key": "test-key", "timeout": 5}}))
 CONFIG.close()
 os.environ["BYGONE_CONFIG"] = CONFIG.name
-os.environ["BYGONE_AI_API_KEY"] = "test-key"
 
 from backend import ai  # noqa: E402
 

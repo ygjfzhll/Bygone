@@ -31,9 +31,12 @@ export BYGONE_OSS_ACCESS_KEY_SECRET=...
 **AI 草稿（默认关闭）**
 
 「用一句话生成」默认走**本地规则**（日期/类别/心情/地点/人物），不联网。只有同时满足
-① `config/config.json` 里 `ai.provider` 不是 `off`、`ai.base_url`、`ai.model` 都有值，
-② 环境变量 `BYGONE_AI_API_KEY` 存在，才会把这句话发给该 OpenAI 兼容端点。
-**只发用户写的那句话**，不发照片、坐标或任何档案内容；AI 只产出草稿，用户确认后才入库。
+① `config/config.json` 里 `ai.provider` 不是 `off`、`ai.base_url`、`ai.model` 有值，
+② `ai.api_key` 填了密钥，才会把这句话发给该 OpenAI 兼容端点。
+
+密钥放在 `config/config.json` 里（该文件已被 gitignore）。`GET /api/config` 会把它抹成空串，
+日志里也不会出现。仍然**只发用户写的那句话**，不发照片、坐标或任何档案内容；AI 只产出草稿，
+用户确认后才入库。
 
 ```powershell
 # 前端构建（产物直接落到 static/dist，不需要单独服务）
