@@ -28,11 +28,15 @@ export BYGONE_OSS_ACCESS_KEY_SECRET=...
 
 没有设置时，"上传到 OSS" 会明确报错，其余功能不受影响。
 
-**AI 草稿（默认关闭）**
+**AI 草稿（默认关闭，已预填 DeepSeek）**
 
 「用一句话生成」默认走**本地规则**（日期/类别/心情/地点/人物），不联网。只有同时满足
 ① `config/config.json` 里 `ai.provider` 不是 `off`、`ai.base_url`、`ai.model` 有值，
 ② `ai.api_key` 填了密钥，才会把这句话发给该 OpenAI 兼容端点。
+
+配置里已预填 DeepSeek（`https://api.deepseek.com/v1` + `deepseek-chat`），**只差 `ai.api_key`**；
+填上就启用，清空就回到本地规则。`provider` 只是标签，也可以写 `openai` 或任意值 + 自己的
+`base_url`/`model`。
 
 密钥放在 `config/config.json` 里（该文件已被 gitignore）。`GET /api/config` 会把它抹成空串，
 日志里也不会出现。仍然**只发用户写的那句话**，不发照片、坐标或任何档案内容；AI 只产出草稿，

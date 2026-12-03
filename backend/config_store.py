@@ -14,13 +14,14 @@ DEFAULTS = {
     },
     # Off by default: the product promises that memories stay on this machine.
     # Turning this on sends the typed sentence (never photos or coordinates) to
-    # that endpoint. config.json is gitignored, so the key stays local.
+    # that endpoint. DeepSeek is pre-filled as the default provider; add
+    # ai.api_key in config.json to switch it on. config.json is gitignored.
     "ai": {
-        "provider": "off",
-        "base_url": "",
-        "model": "",
+        "provider": "deepseek",
+        "base_url": "https://api.deepseek.com/v1",
+        "model": "deepseek-chat",
         "api_key": "",
-        "timeout": 20,
+        "timeout": 30,
     },
 }
 

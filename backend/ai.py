@@ -198,23 +198,33 @@ def parse_local(text, persons=None):
     }
 
 
+# Known providers: the name is only a label, base_url and model decide where the
+# sentence goes. DeepSeek is the default because it is cheap and Chinese-native.
+PROVIDERS = {
+    "deepseek": {"base_url": "https://api.deepseek.com/v1", "model": "deepseek-chat"},
+    "openai": {"base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini"},
+}
+
+
 def ai_settings():
     config = get_config("ai", {}) or {}
     if not isinstance(config, dict):
         config = {}
+    provider = str(config.get("provider") or "deepseek").strip().lower()
+    preset = PROVIDERS.get(provider, {})
     return {
-        "provider": str(config.get("provider") or "off"),
-        "base_url": str(config.get("base_url") or "").strip().rstrip("/"),
-        "model": str(config.get("model") or "").strip(),
+        "provider": provider,
+        "base_url": str(config.get("base_url") or preset.get("base_url") or "").strip().rstrip("/"),
+        "model": str(config.get("model") or preset.get("model") or "").strip(),
         "api_key": str(config.get("api_key") or "").strip(),
-        "timeout": float(config.get("timeout") or 20),
+        "timeout": float(config.get("timeout") or 30),
     }
 
 
 def ai_ready():
     settings = ai_settings()
     return (
-        settings["provider"] not in ("", "off")
+        settings["provider"] != "off"
         and bool(settings["base_url"])
         and bool(settings["model"])
         and bool(settings["api_key"])
