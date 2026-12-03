@@ -1,53 +1,95 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { api } from '../lib/api'
-import { EMOTION_OPTIONS, EVENT_CATEGORIES } from '../lib/constants'
+import { EMOTION_OPTIONS, EVENT_CATEGORIES, MILESTONE_CATEGORIES } from '../lib/constants'
 import { loadAll, state } from '../lib/store'
+import type { AiDraft, AiDraftItem } from '../lib/types'
 
-const emit = defineEmits<{ (e: 'close'): void }>()
+const emit = defineEmits<{ close: [] }>()
+
+interface DraftForm {
+  kind: 'event' | 'period'
+  title: string
+  category: string
+  event_date: string
+  end_date: string
+  emotion: string
+  place_name: string
+  summary: string
+  insight: string
+  person_ids: number[]
+}
 
 const text = ref('')
 const busy = ref(false)
 const status = ref('')
 const ready = ref(false)
-const personIds = ref<number[]>([])
+const kind = ref<AiDraft['kind']>('event')
+const items = ref<DraftForm[]>([])
+const notes = ref<string[]>([])
 
-const form = reactive({
-  title: '',
-  category: 'other',
-  event_date: '',
-  emotion: 'unspecified',
-  place_name: '',
-  summary: '',
-  insight: ''
+const persons = computed(() => state.persons || [])
+const canSave = computed(
+  () => items.value.length > 0 && items.value.every((item) => item.title.trim() && item.event_date)
+)
+
+const kindLabel = computed(() => {
+  if (kind.value === 'period') return '这一段被理解成一段时间'
+  if (kind.value === 'multiple') return `这句话里认出了 ${items.value.length} 件事`
+  return '这句话被理解成一件事'
 })
 
-const canSave = computed(() => Boolean(form.title.trim() && form.event_date))
+const milestoneCategories = MILESTONE_CATEGORIES
+const MILESTONE_MAP: Record<string, string> = {
+  birth: 'birth',
+  kindergarten: 'kindergarten',
+  school: 'school',
+  university: 'university',
+  work: 'work',
+  marriage: 'family',
+  child: 'family',
+  family: 'family'
+}
+
+function milestoneCategory(value: string): string {
+  return MILESTONE_MAP[value] || 'other'
+}
+
+function toForm(raw: AiDraftItem | Record<string, unknown>): DraftForm {
+  const item = raw as Partial<AiDraftItem>
+  return {
+    kind: item.kind === 'period' ? 'period' : 'event',
+    title: item.title || '',
+    category: item.category || 'other',
+    event_date: item.event_date || '',
+    end_date: item.end_date || '',
+    emotion: item.emotion || 'unspecified',
+    place_name: item.place_name || '',
+    summary: item.summary || '',
+    insight: item.insight || '',
+    person_ids: Array.isArray(item.person_ids) ? [...item.person_ids] : []
+  }
+}
+
+const engineText: Record<AiDraft['engine'], string> = {
+  ai: 'AI 整理完成',
+  local: '本地解析完成',
+  'local-fallback': 'AI 不可用，已改用本地解析'
+}
 
 async function generate(): Promise<void> {
   const value = text.value.trim()
-  if (!value) {
-    status.value = '先写一句话'
-    return
-  }
+  if (!value || busy.value) return
   busy.value = true
-  status.value = '正在整理…'
+  status.value = '正在整理这句话…'
   try {
     const draft = await api.aiDraft(value)
-    form.title = draft.title || ''
-    form.category = draft.category || 'other'
-    form.event_date = (draft.event_date || '').slice(0, 10)
-    form.emotion = draft.emotion || 'unspecified'
-    form.place_name = draft.place_name || ''
-    form.summary = draft.summary || value
-    form.insight = draft.insight || ''
-    personIds.value = draft.person_ids || []
+    kind.value = draft.kind
+    items.value = (draft.items || []).map(toForm)
+    notes.value = draft.notes || []
     ready.value = true
-    const engine = draft.engine === 'ai'
-      ? 'AI 整理完成'
-      : draft.engine === 'local-fallback' ? 'AI 不可用，已改用本地解析' : '本地解析完成'
-    const notes = draft.notes && draft.notes.length ? '（' + draft.notes.join('；') + '）' : ''
-    status.value = engine + '，确认后再保存。' + notes
+    const noteText = notes.value.length ? '（' + notes.value.join('；') + '）' : ''
+    status.value = `${engineText[draft.engine] || '整理完成'}，确认后再保存。${noteText}`
   } catch (error) {
     status.value = '生成失败：' + (error as Error).message
   } finally {
@@ -55,27 +97,51 @@ async function generate(): Promise<void> {
   }
 }
 
+function togglePerson(item: DraftForm, id: number): void {
+  const index = item.person_ids.indexOf(id)
+  if (index >= 0) item.person_ids.splice(index, 1)
+  else item.person_ids.push(id)
+}
+
+function removeItem(index: number): void {
+  items.value.splice(index, 1)
+  if (items.value.length === 1) kind.value = items.value[0].kind
+  if (!items.value.length) ready.value = false
+}
+
 async function save(): Promise<void> {
   if (!canSave.value) {
-    status.value = '名字和日期都要有，才能放到星空上'
+    status.value = '每一件事都要有名字和日期，才能放到星空上'
     return
   }
   busy.value = true
   try {
-    const response = await api.createEvent({
-      title: form.title.trim(),
-      category: form.category,
-      event_date: form.event_date,
-      end_date: null,
-      summary: form.summary.trim() || null,
-      emotion: form.emotion,
-      insight: form.insight.trim() || null,
-      place_name: form.place_name.trim() || null,
-      person_ids: personIds.value
-    })
-    if (response && typeof response.id === 'number') {
-      state.selectedStarKey = 'event-' + response.id
+    let lastEventId: number | null = null
+    for (const item of items.value) {
+      if (item.kind === 'period') {
+        await api.createMilestone({
+          title: item.title.trim(),
+          category: milestoneCategory(item.category),
+          start_date: item.event_date,
+          end_date: item.end_date || null,
+          description: [item.summary, item.insight].filter(Boolean).join('　') || null
+        })
+      } else {
+        const response = await api.createEvent({
+          title: item.title.trim(),
+          category: item.category,
+          event_date: item.event_date,
+          end_date: item.end_date || null,
+          summary: item.summary.trim() || null,
+          emotion: item.emotion,
+          insight: item.insight.trim() || null,
+          place_name: item.place_name.trim() || null,
+          person_ids: item.person_ids
+        })
+        if (response && typeof response.id === 'number') lastEventId = response.id
+      }
     }
+    if (lastEventId !== null) state.selectedStarKey = 'event-' + lastEventId
     await loadAll()
     emit('close')
   } catch (error) {
@@ -97,79 +163,92 @@ async function save(): Promise<void> {
           <button type="button" class="ai-close" @click="emit('close')" aria-label="关闭">×</button>
         </div>
 
-      <label class="ai-field">
-        <span>那天发生了什么</span>
-        <textarea
-          v-model="text"
-          rows="3"
-          placeholder="比如：2015 年冬天，我和老周在城西租了个小房子做第一个项目，穷得天天吃泡面"
-        ></textarea>
-      </label>
-
-      <button type="button" class="ai-primary" :disabled="busy" @click="generate">
-        {{ busy ? '正在整理…' : '生成草稿' }}
-      </button>
-
-      <p v-if="status" class="ai-status">{{ status }}</p>
-
-      <template v-if="ready">
-        <div class="ai-divider"><span>草稿</span><em>确认后再放到星空上</em></div>
-
         <label class="ai-field">
-          <span>名字</span>
-          <input v-model="form.title" placeholder="这段经历的名字">
+          <span>那天发生了什么</span>
+          <textarea v-model="text" rows="3" placeholder="比如「2010 年到 2014 年在南京读大学」"></textarea>
         </label>
+        <button type="button" class="ai-primary ai-generate" :disabled="busy || !text.trim()" @click="generate">
+          {{ busy ? '正在整理…' : '生成草稿' }}
+        </button>
+        <p v-if="status" class="ai-status">{{ status }}</p>
 
-        <div class="ai-pair">
-          <label class="ai-field">
-            <span>类别</span>
-            <select v-model="form.category">
-              <option v-for="item in EVENT_CATEGORIES" :key="item.value" :value="item.value">{{ item.label }}</option>
-            </select>
-          </label>
-          <label class="ai-field">
-            <span>日期</span>
-            <input v-model="form.event_date" type="date">
-          </label>
-        </div>
+        <template v-if="ready && items.length">
+          <div class="ai-divider"><span>草稿</span><em>{{ kindLabel }}</em></div>
 
-        <div class="ai-pair">
-          <label class="ai-field">
-            <span>地点</span>
-            <input v-model="form.place_name" placeholder="不确定就留空">
-          </label>
-          <label class="ai-field">
-            <span>心情</span>
-            <select v-model="form.emotion">
-              <option v-for="item in EMOTION_OPTIONS" :key="item.value" :value="item.value">{{ item.label }}</option>
-            </select>
-          </label>
-        </div>
+          <article v-for="(item, index) in items" :key="index" class="ai-item">
+            <div class="ai-item-head">
+              <span class="ai-item-index">{{ index + 1 }}</span>
+              <span class="ai-item-kind">{{ item.kind === 'period' ? '一段时期' : '一件事' }}</span>
+              <button v-if="items.length > 1" type="button" class="ai-item-remove" @click="removeItem(index)">移除</button>
+              <span v-else class="ai-item-kind">{{ item.kind === 'period' ? '会建成一个阶段' : '会变成一颗星' }}</span>
+            </div>
 
-        <label class="ai-field">
-          <span>发生了什么</span>
-          <textarea v-model="form.summary" rows="2" placeholder="用一两句话记下来"></textarea>
-        </label>
+            <div class="ai-fields">
+              <label class="ai-field wide">
+                <span>名字</span>
+                <input v-model="item.title" placeholder="这段经历的名字">
+              </label>
+              <label class="ai-field">
+                <span>{{ item.kind === 'period' ? '开始' : '日期' }}</span>
+                <input v-model="item.event_date" type="date">
+              </label>
+              <label v-if="item.kind === 'period'" class="ai-field">
+                <span>结束</span>
+                <input v-model="item.end_date" type="date">
+              </label>
+              <label v-else class="ai-field">
+                <span>地点</span>
+                <input v-model="item.place_name" placeholder="只有确定时才填">
+              </label>
+              <label class="ai-field" :class="{ wide: item.kind === 'period' }">
+                <span>类别</span>
+                <select v-model="item.category">
+                  <option v-for="option in (item.kind === 'period' ? milestoneCategories : EVENT_CATEGORIES)" :key="option.value" :value="option.value">
+                    {{ option.label }}
+                  </option>
+                </select>
+              </label>
+              <label v-if="item.kind === 'event'" class="ai-field">
+                <span>心情</span>
+                <select v-model="item.emotion">
+                  <option v-for="option in EMOTION_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+              </label>
+              <label v-if="item.kind === 'period'" class="ai-field wide">
+                <span>地点</span>
+                <input v-model="item.place_name" placeholder="只有确定时才填">
+              </label>
+              <label class="ai-field wide">
+                <span>发生了什么</span>
+                <textarea v-model="item.summary" rows="2" placeholder="用一两句话记下来"></textarea>
+              </label>
+              <label v-if="items.length === 1" class="ai-field wide">
+                <span>留下的感悟</span>
+                <textarea v-model="item.insight" rows="2" placeholder="当时怎么面对，留下什么"></textarea>
+              </label>
+            </div>
 
-        <label class="ai-field">
-          <span>留下的感悟</span>
-          <textarea v-model="form.insight" rows="2" placeholder="当时怎么面对，留下什么"></textarea>
-        </label>
+            <div v-if="item.kind === 'event' && persons.length" class="ai-people">
+              <span class="ai-people-label">同行的人</span>
+              <button
+                v-for="person in persons"
+                :key="person.id"
+                type="button"
+                class="ai-chip"
+                :class="{ on: item.person_ids.includes(person.id) }"
+                @click="togglePerson(item, person.id)"
+              >{{ person.name }}</button>
+            </div>
+          </article>
 
-        <div v-if="state.persons.length" class="ai-people">
-          <span class="ai-people-label">同行的人</span>
-          <label v-for="person in state.persons" :key="person.id" class="ai-chip">
-            <input v-model="personIds" type="checkbox" :value="person.id">
-            {{ person.name }}
-          </label>
-        </div>
-
-        <div class="ai-actions">
-          <button type="button" class="ai-primary" :disabled="busy || !canSave" @click="save">放到星空上</button>
-          <button type="button" class="ai-ghost" @click="emit('close')">取消</button>
-        </div>
-        <p v-if="!canSave" class="ai-hint">名字和日期是必填项。</p>
-      </template>
+          <div class="ai-actions">
+            <button type="button" class="ai-primary" :disabled="busy || !canSave" @click="save">
+              {{ items.length > 1 ? `放到星空上（${items.length}）` : '放到星空上' }}
+            </button>
+            <button type="button" class="ai-ghost" @click="emit('close')">取消</button>
+          </div>
+          <p v-if="!canSave" class="ai-hint">每一件事都要有名字和日期。</p>
+        </template>
       </section>
     </div>
   </Teleport>

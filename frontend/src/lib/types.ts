@@ -136,8 +136,9 @@ export interface MilestoneSuggestion {
   description: string | null
 }
 
-/** A draft produced from one sentence; the user edits it before saving. */
-export interface AiDraft {
+/** One thing a sentence describes: a single moment or a span of years. */
+export interface AiDraftItem {
+  kind: 'event' | 'period'
   title: string
   category: string
   event_date: string | null
@@ -148,6 +149,12 @@ export interface AiDraft {
   insight: string | null
   person_ids: number[]
   person_names: string[]
+}
+
+/** A draft produced from one sentence; the user edits it before saving. */
+export interface AiDraft {
+  kind: 'event' | 'period' | 'multiple'
+  items: AiDraftItem[]
   notes: string[]
   engine: 'local' | 'ai' | 'local-fallback'
 }

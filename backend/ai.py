@@ -75,26 +75,50 @@ def _clamp(month, day):
 
 def find_date(text):
     """First usable date, plus whether it is day-precise."""
+    dates = find_dates(text)
+    if not dates:
+        return None, None
+    return dates[0][1], dates[0][2]
+
+
+def find_dates(text):
+    """Every date in the sentence, left to right: [(start, iso, precision)]."""
+    found = []
+    taken = []
     for pattern, precision in DATE_PATTERNS:
-        match = pattern.search(text)
-        if not match:
+        for match in pattern.finditer(text):
+            start, end = match.span()
+            if any(start < other_end and other_start < end for other_start, other_end in taken):
+                continue
+            year = int(match.group(1))
+            if year < 1800 or year > 2200:
+                continue
+            if precision == "day":
+                month, day = _clamp(int(match.group(2)), int(match.group(3)))
+            elif precision == "month":
+                month, day = _clamp(int(match.group(2)), 1)
+            else:
+                tail = text[match.end():match.end() + 2]
+                season = next((ch for ch in tail if ch in SEASON_MONTH), None)
+                if season:
+                    month, day = SEASON_MONTH[season], 1
+                    precision = "season"
+                else:
+                    month, day = 1, 1
+            found.append((start, "%04d-%02d-%02d" % (year, month, day), precision))
+            taken.append((start, end))
+    # "2010 到 2014 年": the first year is written without 年.
+    for match in re.finditer(r"(?<!\d)(\d{4})(?!\d)", text):
+        start, end = match.span()
+        if any(start < other_end and other_start < end for other_start, other_end in taken):
             continue
         year = int(match.group(1))
-        if year < 1800 or year > 2200:
-            continue
-        if precision == "day":
-            month, day = _clamp(int(match.group(2)), int(match.group(3)))
-        elif precision == "month":
-            month, day = _clamp(int(match.group(2)), 1)
-        else:
-            season = re.search(r"(\d{4})\s*年\s*(春|夏|秋|冬)", text)
-            if season:
-                month = SEASON_MONTH[season.group(2)]
-                day = 1
-                return "%04d-%02d-%02d" % (year, month, day), "season"
-            month, day = 1, 1
-        return "%04d-%02d-%02d" % (year, month, day), precision
-    return None, None
+        if 1800 <= year <= 2200:
+            found.append((start, "%04d-01-01" % year, "year"))
+            taken.append((start, end))
+    found.sort()
+    return found
+
 
 
 def find_category(text):
@@ -139,11 +163,24 @@ def find_insight(text):
 
 
 DATE_PREFIX = re.compile(r"^\s*\d{4}\s*年\s*(?:[春夏秋冬](?:天|季)?\s*)?(?:\d{1,2}\s*月\s*)?(?:\d{1,2}\s*[日号]\s*)?[，,、\s]*")
+# "2010 年到 2014 年" / "2010年9月1日到2014年6月30日" is one span, not two to split on.
+_DATE_TOKEN = (
+    r"(?:\d{4}\s*年(?:\s*\d{1,2}\s*月)?(?:\s*\d{1,2}\s*[日号])?"
+    r"|\d{4}\s*[-/.]\s*\d{1,2}(?:\s*[-/.]\s*\d{1,2})?"
+    r"|\d{4})"
+)
+DATE_RANGE_PREFIX = re.compile(
+    r"^\s*(?:从\s*)?" + _DATE_TOKEN + r"\s*(?:到|至|~|—|–|-)\s*" + _DATE_TOKEN + r"\s*[，,、\s]*"
+)
+RANGE_JOIN = re.compile(r"(到|至|~|—|–|一直|直到)")
+SENTENCE_SPLIT = re.compile(r"[。；;\n]")
+CLAUSE_SPLIT = re.compile(r"[，,]")
 
 
 def make_title(text, category):
     # Drop a leading date so the title describes the event, not the date.
-    cleaned = DATE_PREFIX.sub("", text.strip())
+    cleaned = DATE_RANGE_PREFIX.sub("", text.strip())
+    cleaned = DATE_PREFIX.sub("", cleaned)
     head = re.split(r"[，,。；;！!？?\n]", cleaned)[0].strip(" 的了，,。")
     if 2 <= len(head) <= 24:
         return head
@@ -168,31 +205,92 @@ def match_persons(text, persons):
     return ids, names
 
 
-def parse_local(text, persons=None):
-    text = (text or "").strip()
-    category = find_category(text)
-    date, precision = find_date(text)
-    person_ids, person_names = match_persons(text, persons)
-    notes = []
+def opens_with_range(piece):
+    """True when the piece starts with "到 2014 年" rather than a new thing.
+
+    Only the words before the first date matter: "2007 年全家搬到了杭州"
+    contains 到 *after* its date and is still a separate event.
+    """
+    dates = find_dates(piece)
+    if not dates:
+        return False
+    return bool(RANGE_JOIN.search(piece[:dates[0][0]]))
+
+
+def split_segments(text):
+    """Cut a sentence into the smallest spans that each describe one thing.
+
+    "2010 年入学，2014 年毕业" becomes two segments; "2010 年到 2014 年读书"
+    stays one, because the dates are joined by a range word.
+    """
+    segments = []
+    current = ""
+    for clause in [part for part in SENTENCE_SPLIT.split(text) if part.strip()]:
+        for piece in CLAUSE_SPLIT.split(clause):
+            piece = piece.strip()
+            if not piece:
+                continue
+            if find_dates(piece) and find_dates(current) and not opens_with_range(piece):
+                segments.append(current.strip(" ，,"))
+                current = piece
+            else:
+                current = (current + "，" + piece) if current else piece
+        if current:
+            segments.append(current.strip(" ，,"))
+            current = ""
+    return [segment for segment in segments if segment]
+
+
+def build_item(segment, dates, persons, notes, index=0):
+    category = find_category(segment)
+    person_ids, person_names = match_persons(segment, persons)
+    date = dates[0][1] if dates else None
+    end_date = dates[1][1] if len(dates) >= 2 else None
+    precision = dates[0][2] if dates else None
+    prefix = "" if index == 0 else "第 %d 件事：" % (index + 1)
     if not date:
-        notes.append("没有识别到日期，请手动填写")
+        notes.append(prefix + "没有识别到日期，请手动填写")
     elif precision == "season":
-        notes.append("只提到季节，已按该季节的第一个月折算，请确认具体日期")
+        notes.append(prefix + "只提到季节，已按该季节的第一个月折算，请确认具体日期")
     elif precision != "day":
-        notes.append("日期只精确到%s，请确认具体哪一天" % ("月" if precision == "month" else "年"))
+        notes.append(
+            prefix + "日期只精确到%s，请确认具体哪一天" % ("月" if precision == "month" else "年")
+        )
     if category == "other":
-        notes.append("没有识别到类别，已设为「其他」")
+        notes.append(prefix + "没有识别到类别，已设为「其他」")
     return {
-        "title": make_title(text, category),
+        "kind": "period" if end_date and end_date != date else "event",
+        "title": make_title(segment, category),
         "category": category,
         "event_date": date,
-        "end_date": None,
-        "emotion": find_emotion(text),
-        "place_name": find_place(text),
-        "summary": text,
-        "insight": find_insight(text),
+        "end_date": end_date,
+        "emotion": find_emotion(segment),
+        "place_name": find_place(segment),
+        "summary": segment,
+        "insight": find_insight(segment),
         "person_ids": person_ids,
         "person_names": person_names,
+    }
+
+
+def parse_local(text, persons=None):
+    text = (text or "").strip()
+    notes = []
+    everything = find_dates(text)
+    if len(everything) <= 1:
+        items = [build_item(text, everything, persons, notes)]
+    else:
+        items = []
+        for index, segment in enumerate(split_segments(text)):
+            segment_dates = find_dates(segment)
+            if not segment_dates:
+                continue
+            items.append(build_item(segment, segment_dates, persons, notes, index))
+        if not items:
+            items = [build_item(text, everything, persons, notes)]
+    return {
+        "kind": "multiple" if len(items) > 1 else items[0]["kind"],
+        "items": items,
         "notes": notes,
         "engine": "local",
     }
@@ -232,13 +330,19 @@ def ai_ready():
 
 
 AI_SYSTEM = (
-    "你是个人传记整理助手。用户会用一句话描述一段人生经历，你只把它整理成结构化字段，"
+    "你是个人传记整理助手。用户会用一句话描述人生经历，你只把它整理成结构化字段，"
     "绝不编造用户没说的时间、地点、人物或感受。"
-    "只输出一个 JSON 对象，键为：title, category, event_date, end_date, emotion, place_name, summary, insight。"
+    "先判断这句话里有几件事：kind 只能是 event（一件事）、period（从某时到某时的一段时间）、"
+    "multiple（互不相关的多件事）。"
+    "只输出一个 JSON 对象：{\"kind\": \"...\", \"items\": [ ... ]}，"
+    "items 里每一项的键为 title, kind, category, event_date, end_date, emotion, place_name, summary, insight。"
+    "一句话里出现两个时间点：如果它们是「从 A 到 B 的一段时期」，返回一条 period，"
+    "event_date 放开始、end_date 放结束；如果各自是独立的事，返回 multiple 和对应条数的 items，"
+    "每条 event 只填自己的 event_date，end_date 留空。"
     "category 只能是 birth/growth/kindergarten/school/university/study/friendship/work/"
     "marriage/child/family/parting/death/other 之一。"
     "emotion 只能是 joy/anger/sorrow/delight/mixed/calm/unspecified 之一。"
-    "event_date 用 YYYY-MM-DD；不知道具体日期就填空字符串。"
+    "日期用 YYYY-MM-DD；不知道具体日期就填空字符串。"
     "summary 用一两句话转述，insight 是当时怎么面对、留下什么感悟，没有就留空。"
 )
 
@@ -290,6 +394,65 @@ def parse_ai_json(content):
     return json.loads(text[start:end + 1])
 
 
+VALID_CATEGORIES = {item for item, _ in CATEGORY_RULES} | {"death"}
+VALID_EMOTIONS = {item for item, _ in EMOTION_RULES} | {"unspecified"}
+DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+BARE_DATE_TITLE = re.compile(r"^\d{4}(-\d{1,2}(-\d{1,2})?)?$")
+
+
+def merge_item(base, raw, persons):
+    merged = dict(base)
+    for field in ("title", "category", "event_date", "end_date", "emotion", "place_name", "summary", "insight"):
+        value = raw.get(field)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        # A bare year is not a title; keep the sentence-derived one instead.
+        if field == "title" and BARE_DATE_TITLE.match(value.strip()):
+            continue
+        merged[field] = value.strip()
+
+    if merged.get("category") not in VALID_CATEGORIES:
+        merged["category"] = base["category"]
+    if merged.get("emotion") not in VALID_EMOTIONS:
+        merged["emotion"] = base["emotion"]
+    for field in ("event_date", "end_date"):
+        value = merged.get(field) or ""
+        if value and not DATE_ONLY.match(value):
+            merged[field] = base.get(field)
+        if not value:
+            merged[field] = base.get(field)
+
+    # A year-only date usually comes back as January 1st; the sentence parser
+    # knows a nicer default for spans (a school year starts in September).
+    for field in ("event_date", "end_date"):
+        value = merged.get(field) or ""
+        base_value = base.get(field) or ""
+        if value.endswith("-01-01") and base_value and not base_value.endswith("-01-01"):
+            merged[field] = base_value
+
+    kind = raw.get("kind") if raw.get("kind") in ("event", "period") else base.get("kind", "event")
+    merged["kind"] = kind
+    if not base.get("end_date"):
+        # This item's own words only carry one date; never let the model widen
+        # it into a span by echoing the other date from the same sentence.
+        merged["end_date"] = None
+        merged["kind"] = "event"
+    elif merged.get("end_date") and merged["end_date"] != merged.get("event_date"):
+        merged["kind"] = "period"
+    else:
+        merged["kind"] = "event"
+        merged["end_date"] = None
+
+    # The AI never sees the person list, so always re-match on the final text.
+    text = " ".join(part for part in (merged.get("title"), merged.get("summary")) if part)
+    person_ids, person_names = match_persons(text, persons)
+    merged["person_ids"] = person_ids
+    merged["person_names"] = person_names
+    if not merged.get("summary"):
+        merged["summary"] = base.get("summary") or ""
+    return merged
+
+
 def draft_event(text, persons=None):
     """Local parse first, then let the AI refine it when one is configured."""
     local = parse_local(text, persons)
@@ -303,22 +466,33 @@ def draft_event(text, persons=None):
         local["engine"] = "local-fallback"
         return local
 
-    merged = dict(local)
-    merged["engine"] = "ai"
-    for field in ("title", "category", "event_date", "end_date", "emotion", "place_name", "summary", "insight"):
-        value = refined.get(field)
-        if not isinstance(value, str) or not value.strip():
+    raw_items = refined.get("items")
+    if not isinstance(raw_items, list) or not raw_items:
+        # Older prompts (or a plain object) still describe a single item.
+        raw_items = [refined] if refined.get("title") else []
+
+    if not raw_items:
+        local["notes"].append("AI 没有给出可用的条目，已改用本地解析")
+        local["engine"] = "local-fallback"
+        return local
+
+    merged = []
+    for index, raw in enumerate(raw_items):
+        if not isinstance(raw, dict):
             continue
-        # A bare year is not a title; keep the sentence-derived one instead.
-        if field == "title" and re.fullmatch(r"\d{4}(-\d{1,2}(-\d{1,2})?)?", value.strip()):
-            continue
-        merged[field] = value.strip()
-    if merged["category"] not in {item for item, _ in CATEGORY_RULES} | {"death"}:
-        merged["category"] = local["category"]
-    if merged["emotion"] not in {item for item, _ in EMOTION_RULES} | {"unspecified"}:
-        merged["emotion"] = local["emotion"]
-    date = merged.get("event_date") or ""
-    if not re.match(r"^\d{4}-\d{2}-\d{2}$", date):
-        merged["event_date"] = local["event_date"]
-    merged["notes"] = []
-    return merged
+        base = dict(local["items"][index]) if index < len(local["items"]) else dict(local["items"][0])
+        if index >= len(local["items"]):
+            base.update({"title": "", "summary": "", "person_ids": [], "person_names": []})
+        merged.append(merge_item(base, raw, persons))
+
+    if not merged:
+        local["notes"].append("AI 没有给出可用的条目，已改用本地解析")
+        local["engine"] = "local-fallback"
+        return local
+
+    return {
+        "kind": "multiple" if len(merged) > 1 else merged[0]["kind"],
+        "items": merged,
+        "notes": [],
+        "engine": "ai",
+    }
