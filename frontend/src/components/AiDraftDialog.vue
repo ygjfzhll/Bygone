@@ -77,7 +77,10 @@ function toForm(raw: AiDraftItem | Record<string, unknown>): DraftForm {
 const engineText: Record<AiDraft['engine'], string> = {
   ai: 'AI 整理完成',
   local: '本地解析完成',
-  'local-fallback': 'AI 不可用，已改用本地解析'
+  'local-fallback': 'AI 不可用，已改用本地解析',
+  // Same words the server puts in `notes`; repeating them here would say it
+  // twice, so the header stays short and the note carries the explanation.
+  'local-quota': '今天的 AI 次数用完了，已改用本地解析'
 }
 
 async function generate(): Promise<void> {

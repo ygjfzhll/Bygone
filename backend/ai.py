@@ -538,11 +538,28 @@ def merge_item(base, raw, persons):
     return merged
 
 
-def draft_event(text, persons=None):
-    """Local parse first, then let the AI refine it when one is configured."""
+def draft_event(text, persons=None, user_id=None):
+    """Local parse first, then let the AI refine it when one is configured.
+
+    `user_id` charges the daily AI budget. Running out is not an error: the
+    local parser already produced a usable draft, so the response says which
+    engine ran and why. A caller without a user (tests, the CLI) is uncharged.
+    """
     local = parse_local(text, persons)
     if not ai_ready():
         return local
+
+    if user_id is not None:
+        from backend.quota import ai_allow, ai_remaining
+
+        if not ai_allow(user_id):
+            remaining, used, quota = ai_remaining(user_id)
+            local["notes"].append(
+                "今天的 AI 生成次数用完了（%d/%d），已改用本地解析，明天恢复" % (used, quota)
+            )
+            local["engine"] = "local-quota"
+            local["ai_quota"] = {"quota": quota, "used": used, "remaining": remaining}
+            return local
 
     try:
         refined = call_ai(text, timeout=ai_settings()["timeout"])
@@ -550,6 +567,13 @@ def draft_event(text, persons=None):
         local["notes"].append(str(exc) + "，已改用本地解析")
         local["engine"] = "local-fallback"
         return local
+
+    # Charged only after the model actually answered: a refused or broken call
+    # should not eat the user's daily budget.
+    if user_id is not None:
+        from backend.quota import ai_record
+
+        ai_record(user_id)
 
     raw_items = refined.get("items")
     if not isinstance(raw_items, list) or not raw_items:
@@ -575,9 +599,15 @@ def draft_event(text, persons=None):
         local["engine"] = "local-fallback"
         return local
 
-    return {
+    result = {
         "kind": "multiple" if len(merged) > 1 else merged[0]["kind"],
         "items": merged,
         "notes": [],
         "engine": "ai",
     }
+    if user_id is not None:
+        from backend.quota import ai_remaining
+
+        remaining, used, quota = ai_remaining(user_id)
+        result["ai_quota"] = {"quota": quota, "used": used, "remaining": remaining}
+    return result

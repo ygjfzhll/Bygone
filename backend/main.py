@@ -17,7 +17,7 @@ from backend.scanner import scan_directory, SUPPORTED_IMAGE_EXTS, SUPPORTED_VIDE
 from backend.thumbs import ensure_thumb, nearest_width
 from backend.ai import PROVIDERS, ai_ready, ai_settings, draft_event, merge_ai_config, parse_temperature, probe_connection
 from backend.scan_jobs import scan_jobs
-from backend.oss_store import open_stored_file, upload_file, plaintext_secrets_in_config
+from backend.oss_store import missing_credentials, open_stored_file, storage_settings, upload_file, plaintext_secrets_in_config
 from backend.shares import create_share, delete_share, list_shares, read_share
 from backend.friends import accept_friend, list_friendships, request_friend
 from backend.vectors import index_memory, search_memories
@@ -29,6 +29,11 @@ from backend.archive import (
 )
 from backend.config_store import add_config, delete_config, get_config, load_config, set_config
 from backend.accounts import bind_request_user, clear_session_cookie, ensure_admin, login_user, logout_user, create_user, delete_user, list_users, register_user, require_admin, require_permission, require_user_id, reset_user_password, set_session_cookie, set_user_role, OPEN_PATHS, COOKIE
+from backend import invites as invite_gate
+from backend import ratelimit
+from backend import uploads as upload_flow
+from backend.limits import public_limits
+from backend.quota import ai_remaining, ai_reset_at, storage_headroom
 
 app = FastAPI(title="Bygone (昔我) - Life Trajectory & Personal Memory Retrieval")
 
@@ -108,17 +113,68 @@ class ConfigWrite(BaseModel):
     value: Any
 
 
+# Reachable without a session: the auth endpoints themselves (accounts.OPEN_PATHS),
+# read-only share pages, and the caps a login form needs before anyone is
+# signed in (does registration want an invite code? how big may a file be?).
+PUBLIC_PREFIXES = ("/api/shared/",)
+PUBLIC_PATHS = {"/api/limits", "/api/invites/check"}
+
+# Methods that change something. Reads are not limited: a biography page fires
+# dozens of GETs and throttling them would look like a broken app.
+WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+# Routes with a dedicated, tighter bucket; the generic write bucket skips them
+# so one action is never charged twice. `/api/uploads/...` joins them because a
+# chunked upload is many PUTs for one file: charging each part to the generic
+# write bucket would lock a 200 MB video out halfway through.
+SPECIALLY_GUARDED = {"/api/login", "/api/register", "/api/ai/draft", "/api/nodes/media"}
+SPECIALLY_GUARDED_PREFIXES = ("/api/uploads",)
+
+
 @app.middleware("http")
 async def account_middleware(request: Request, call_next):
+    # Bound first, exactly as before: require_user_id() reads the ContextVar
+    # this sets, so every route depends on it running.
     user = bind_request_user(request)
-    if request.url.path.startswith("/api") and request.url.path not in OPEN_PATHS and not request.url.path.startswith("/api/shared/"):
-        if not user:
+    path = request.url.path
+    if path.startswith("/api"):
+        open_path = path in OPEN_PATHS or path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES)
+        if not open_path and not user:
             return JSONResponse({"detail": "请先登录"}, status_code=401)
+        if request.method in WRITE_METHODS and path not in SPECIALLY_GUARDED \
+                and not path.startswith(SPECIALLY_GUARDED_PREFIXES):
+            # A signed-in caller is limited per account, an anonymous one per
+            # IP; otherwise one flooded account would lock out its own user
+            # from a second device, or a NAT would share one bucket.
+            identity = user["id"] if user else ratelimit.client_ip(request)
+            try:
+                ratelimit.guard(request, "write", identity)
+            except HTTPException as exc:
+                # Raised inside middleware, so FastAPI's handlers never see it;
+                # build the same 429 by hand.
+                return JSONResponse({"detail": exc.detail}, status_code=429, headers=exc.headers)
     return await call_next(request)
 
 class AccountRequest(BaseModel):
     username: str
     password: str
+    invite: Optional[str] = None
+
+
+class InviteRequest(BaseModel):
+    count: int = 1
+    uses: int = 1
+    days: int = 30
+
+
+class InviteCheckRequest(BaseModel):
+    code: str
+
+
+class UploadInitRequest(BaseModel):
+    filename: str
+    size: int
+    sha256: Optional[str] = None
+    node_key: Optional[str] = None
 
 SECRET_KEYS = {"database_dsn", "oss_access_key_secret", "password", "password_hash"}
 
@@ -143,9 +199,20 @@ def public_config():
     return hidden
 
 @app.post("/api/register")
-def api_register(req: AccountRequest):
+def api_register(req: AccountRequest, request: Request):
+    # Rate limit first, gate second. The opposite order reads better in the
+    # success path (a burst of code-less attempts gets the reason that actually
+    # applies), but it leaves invite-code guessing completely unthrottled: every
+    # guess would be answered by the cheap 403 before the counter ever moved, so
+    # an attacker could try codes at line rate forever. Throttling is the more
+    # fundamental protection and it costs nothing to run first.
     try:
-        user, token = register_user(req.username, req.password)
+        ratelimit.guard(request, "register")
+        if not invite_gate.registration_open() and not (req.invite or "").strip():
+            raise HTTPException(status_code=403, detail="注册需要一个邀请码")
+        user, token = register_user(req.username, req.password, req.invite)
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     response = JSONResponse(user)
@@ -153,11 +220,39 @@ def api_register(req: AccountRequest):
     return response
 
 @app.post("/api/login")
-def api_login(req: AccountRequest):
+def api_login(req: AccountRequest, request: Request):
+    username = (req.username or "").strip()
+    # A lock-out is checked before any password work: that is the whole point,
+    # the expensive PBKDF2 hash must not run for a locked account.
+    locked = ratelimit.login_lock_remaining(request, username)
+    if locked:
+        raise HTTPException(
+            status_code=429,
+            detail=ratelimit.LOCKED_MESSAGE,
+            headers={"Retry-After": str(locked)},
+        )
+    # Then the cheap sliding window, then the hash. The same flood that would
+    # otherwise burn CPU on 200k PBKDF2 rounds is stopped here instead.
     try:
-        user, token = login_user(req.username, req.password)
+        ratelimit.guard(request, "login")
+    except HTTPException:
+        raise
+    try:
+        user, token = login_user(username, req.password)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        failures = ratelimit.login_failure(request, username)
+        remaining = ratelimit.login_lock_remaining(request, username)
+        detail = str(exc)
+        if remaining:
+            detail = ratelimit.LOCKED_MESSAGE
+        elif failures >= 3:
+            detail = "%s（还可以试 %d 次）" % (detail, max(0, ratelimit.LOGIN_MAX_FAILURES - failures))
+        raise HTTPException(
+            status_code=429 if remaining else 400,
+            detail=detail,
+            headers={"Retry-After": str(remaining)} if remaining else None,
+        )
+    ratelimit.login_success(request, username)
     response = JSONResponse(user)
     set_session_cookie(response, token)
     return response
@@ -313,81 +408,180 @@ def api_read_share(token: str):
 def startup_event():
     init_db()
     ensure_admin()
+    # Abandoned chunk directories are disk nobody will ever ask for again; a
+    # restart is the natural moment to collect them.
+    swept = upload_flow.sweep_stale_sessions()
+    if swept:
+        print("[bygone] cleared %d abandoned upload session(s)" % swept)
     for key in plaintext_secrets_in_config():
         print("[bygone] warning: config/config.json still contains " + key + "; it is ignored, delete it and use the BYGONE_OSS_* environment variables")
 
 
 @app.post("/api/upload-oss")
 def api_upload_oss():
+    """Hand every not-yet-uploaded file to the background OSS worker.
+
+    This used to push each file inline, so a library of a few hundred photos
+    held one HTTP request open for minutes and timed out. It also used to be
+    reachable by any signed-in account, which quietly contradicts the
+    "local first" promise; it now needs config.manage, because copying the
+    whole archive to a cloud bucket is an operator decision, not a user action.
+    """
+    require_permission("config.manage")
     user_id = require_user_id()
+    storage = storage_settings()
+    if storage.get("provider") != "oss":
+        # Answering "queued 412 files" while every one of them is about to be
+        # rejected would be a lie. Local storage is the default and the point.
+        raise HTTPException(status_code=400, detail="当前存储是本地的，没有可上传的云端目标")
+    absent = missing_credentials()
+    if absent:
+        raise HTTPException(status_code=400, detail="OSS 凭证未配置：" + " / ".join(absent))
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute("SELECT path, object_key FROM assets WHERE user_id = %s", (user_id,))
     rows = cursor.fetchall()
-    uploaded = 0
+    conn.close()
+    queued = 0
     skipped = 0
-    errors = []
+    missing = []
     for row in rows:
         if row.get("object_key"):
             skipped += 1
             continue
-        try:
-            object_key = upload_file(user_id, row["path"])
-            cursor.execute(
-                "UPDATE assets SET object_key = %s WHERE path = %s AND user_id = %s",
-                (object_key, row["path"], user_id),
-            )
-            conn.commit()
-            uploaded += 1
-        except Exception as exc:
-            conn.rollback()
-            errors.append(str(exc))
-    conn.close()
-    return {"uploaded": uploaded, "skipped": skipped, "errors": errors[:8]}
+        if not os.path.exists(row["path"]):
+            missing.append(os.path.basename(row["path"]))
+            continue
+        upload_flow.queue_oss_upload(user_id, row["path"])
+        queued += 1
+    return {"queued": queued, "skipped": skipped, "missing": missing[:8], "pending": upload_flow.oss_queue_depth()}
 
 
 @app.post("/api/nodes/media")
-async def api_node_media(node_key: str = Form(...), files: List[UploadFile] = File(...)):
+def api_node_media(request: Request, node_key: str = Form(...), files: List[UploadFile] = File(...)):
+    """Attach media to a node. Small batches only; big files go to /api/uploads.
+
+    This used to `await upload.read()` the whole file into memory, cap nothing,
+    resolve a name clash with one retry and then overwrite, skip EXIF so the
+    photo never landed on the timeline, and push to OSS inline inside the
+    request. All five are now `upload_flow.save_small_upload`, which streams to
+    disk, dedupes by content hash, reads EXIF, warms the thumbnail, and queues
+    OSS on a background thread.
+
+    Sync route on purpose. Starlette has already parsed the multipart body and
+    spooled each upload (small ones in memory, big ones to disk), so
+    `upload.file` is an ordinary blocking file object and FastAPI runs this
+    handler in a threadpool where blocking is fine. An async generator cannot be
+    handed to a sync writer, and draining it into a list first would put the
+    whole file back in memory — the exact thing this rewrite was for.
+    """
     user_id = require_user_id()
+    ratelimit.guard(request, "upload", user_id)
     saved = 0
     errors = []
-    allowed = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".tif", ".tiff", ".mp4", ".mov", ".m4v", ".avi", ".mkv"}
-    conn = get_connection()
-    cursor = conn.cursor()
+    deduped = 0
     for upload in files:
         name = os.path.basename(upload.filename or "memory")
-        ext = os.path.splitext(name)[1].lower()
-        if ext not in allowed:
-            errors.append(name + " 不是支持的图片或视频")
-            continue
-        folder = os.path.join("storage", str(user_id))
-        os.makedirs(folder, exist_ok=True)
-        target = os.path.join(folder, name)
-        if os.path.exists(target):
-            target = os.path.join(folder, str(user_id) + "-" + name)
-        content = await upload.read()
-        with open(target, "wb") as handle:
-            handle.write(content)
-        file_type = "video" if ext in {".mp4", ".mov", ".m4v", ".avi", ".mkv"} else "image"
-        object_key = None
+
+        def chunks(handle=upload.file):
+            while True:
+                chunk = handle.read(1024 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+
         try:
-            object_key = upload_file(user_id, target)
-        except ValueError:
-            object_key = None
+            result = upload_flow.save_small_upload(user_id, name, chunks(), node_key)
+            saved += 1
+            if result.get("deduped"):
+                deduped += 1
+        except ValueError as exc:
+            errors.append("%s：%s" % (name, exc))
         except Exception as exc:
-            errors.append(str(exc))
-        cursor.execute(
-            """
-            INSERT INTO assets (path, file_type, shooting_time, time_confidence, source, user_id, object_key, node_key)
-            VALUES (%s, %s, %s, 'unknown', 'node-upload', %s, %s, %s)
-            ON CONFLICT (user_id, path) DO UPDATE SET node_key = EXCLUDED.node_key, object_key = COALESCE(EXCLUDED.object_key, assets.object_key)
-            """,
-            (os.path.abspath(target), file_type, None, user_id, object_key, node_key),
-        )
-        saved += 1
-    conn.commit()
-    conn.close()
-    return {"saved": saved, "errors": errors[:6]}
+            errors.append("%s：%s" % (name, exc))
+    return {"saved": saved, "deduped": deduped, "errors": errors[:6]}
+
+
+@app.post("/api/uploads")
+def api_upload_init(req: UploadInitRequest, request: Request):
+    """Open a chunked upload. Answers `status: "instant"` when this exact
+    content is already in the archive, which is what makes a re-import free."""
+    user_id = require_user_id()
+    ratelimit.guard(request, "upload", user_id)
+    try:
+        return upload_flow.init_upload(user_id, req.filename, req.size, req.sha256, req.node_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/uploads/{upload_id}")
+def api_upload_status(upload_id: str):
+    """Which parts are already on disk. The client calls this to resume."""
+    try:
+        return upload_flow.get_upload(upload_id, require_user_id())
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
+
+@app.put("/api/uploads/{upload_id}/parts/{part_number}")
+async def api_upload_part(upload_id: str, part_number: int, request: Request):
+    """Receive one chunk as a raw octet-stream body.
+
+    Raw rather than multipart because the chunk is already exactly the bytes we
+    want: wrapping 4 MB in a form encoding buys nothing and costs a copy. The
+    body is streamed to a temporary file with a hard ceiling, so a client that
+    lies about the part size cannot grow the heap.
+    """
+    user_id = require_user_id()
+    ratelimit.guard(request, "upload", user_id)
+    try:
+        temporary, ceiling, number = upload_flow.begin_part(upload_id, user_id, part_number)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
+    written = 0
+    try:
+        with open(temporary, "wb") as handle:
+            async for chunk in request.stream():
+                written += len(chunk)
+                if written > ceiling:
+                    raise ValueError("分片 %d 太大了（最多 %d 字节）" % (number, ceiling))
+                handle.write(chunk)
+        received = upload_flow.finish_part(upload_id, user_id, number, temporary, written, ceiling)
+    except ValueError as exc:
+        upload_flow.discard_part(temporary)
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception:
+        upload_flow.discard_part(temporary)
+        raise
+    return {"upload_id": upload_id, "part": number, "parts_received": received}
+
+
+@app.post("/api/uploads/{upload_id}/complete")
+def api_upload_complete(upload_id: str):
+    """Merge, verify the declared hash, index, thumbnail, queue OSS."""
+    user_id = require_user_id()
+    try:
+        return upload_flow.complete_upload(upload_id, user_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
+
+@app.delete("/api/uploads/{upload_id}")
+def api_upload_cancel(upload_id: str):
+    try:
+        upload_flow.cancel_upload(upload_id, require_user_id())
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    return {"status": "cancelled"}
 
 
 @app.get("/api/nodes/{node_key}/media")
@@ -798,9 +992,16 @@ def api_test_ai(req: AiConfigWrite | None = None):
 
 
 @app.post("/api/ai/draft")
-def api_ai_draft(req: DraftRequest):
-    """Turn a sentence into an editable event draft. Nothing is saved here."""
+def api_ai_draft(req: DraftRequest, request: Request):
+    """Turn a sentence into an editable event draft. Nothing is saved here.
+
+    Two caps apply and they behave differently on purpose. The per-minute rate
+    is a flood guard and answers 429. The daily quota is a cost guard, and
+    running out of it still returns a draft — from the local parser — because a
+    user who typed a sentence should get a sentence back.
+    """
     user_id = require_user_id()
+    ratelimit.guard(request, "ai", user_id)
     text = (req.text or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="先写一句话")
@@ -814,9 +1015,76 @@ def api_ai_draft(req: DraftRequest):
     conn.close()
 
     try:
-        return draft_event(text, persons)
+        return draft_event(text, persons, user_id=user_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/ai/quota")
+def api_ai_quota():
+    """Remaining AI drafts today, plus where the storage meter stands."""
+    user_id = require_user_id()
+    remaining, used, quota = ai_remaining(user_id)
+    total, spent, free = storage_headroom(user_id)
+    return {
+        "ai": {
+            "quota": quota,
+            "used": used,
+            "remaining": remaining,
+            "unlimited": quota <= 0,
+            # Only meaningful when there is a meter at all; with it off there is
+            # nothing that resets.
+            "reset_at": ai_reset_at() if quota > 0 else None,
+        },
+        "storage": {
+            "quota": total, "used": spent, "free": free, "unlimited": total <= 0,
+            "quota_mb": round(total / (1024 * 1024), 1) if total > 0 else None,
+            "used_mb": round(spent / (1024 * 1024), 1),
+        },
+        "oss_pending": upload_flow.oss_queue_depth(),
+    }
+
+
+@app.get("/api/limits")
+def api_public_limits():
+    """Caps a signed-out client needs: whether registration wants an invite and
+    how large a file may be. Safe to call anonymously, and says nothing about
+    any account."""
+    return {
+        "limits": public_limits(),
+        "registration_open": invite_gate.registration_open(),
+    }
+
+
+@app.post("/api/invites/check")
+def api_check_invite(req: InviteCheckRequest):
+    """Validate a code without spending it, so the register form can say
+    "这个邀请码不对" before the user has typed a password."""
+    return invite_gate.check_code(req.code)
+
+
+@app.get("/api/invites")
+def api_list_invites():
+    require_permission("user.manage")
+    return {"invites": invite_gate.list_invites(), "pending": invite_gate.pending_count()}
+
+
+@app.post("/api/invites")
+def api_create_invites(req: InviteRequest):
+    require_permission("user.manage")
+    try:
+        return {"invites": invite_gate.create_invites(require_user_id(), req.count, req.uses, req.days)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/invites/{invite_id}")
+def api_revoke_invite(invite_id: int):
+    require_permission("user.manage")
+    try:
+        return invite_gate.revoke(invite_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 @app.get("/api/events")

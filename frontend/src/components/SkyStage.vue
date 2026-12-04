@@ -311,7 +311,8 @@ async function uploadMedia(event: Event): Promise<void> {
   try {
     const result = await api.uploadNodeMedia(uploadKey, input.files)
     const problem = result.errors && result.errors.length ? ' ' + result.errors[0] : ''
-    alert('已记下 ' + result.saved + ' 个图片或视频。' + problem)
+    const dupes = result.deduped ? `（${result.deduped} 份之前已收过，直接接上）` : ''
+    alert('已记下 ' + result.saved + ' 个图片或视频。' + dupes + problem)
     await loadAll()
   } catch (error) {
     alert((error as Error).message || '没有上传')

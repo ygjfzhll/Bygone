@@ -23,7 +23,24 @@ DEFAULTS = {
         "api_key": "",
         "timeout": 30,
     },
+    # Caps and gates. The defaults live in backend.limits so there is exactly
+    # one list of keys; importing it here is safe because limits.py only
+    # reaches back into this module from inside a function.
+    "limits": None,
 }
+
+# Sections whose missing keys get filled in from DEFAULTS on every load, so an
+# operator who hand-edits config.json cannot break the app by dropping a key.
+SECTION_KEYS = ("storage", "ai", "limits")
+
+
+def _section_defaults(name):
+    if name == "limits":
+        from backend.limits import DEFAULTS as LIMIT_DEFAULTS
+
+        return dict(LIMIT_DEFAULTS)
+    value = DEFAULTS.get(name)
+    return dict(value) if isinstance(value, dict) else {}
 
 
 def config_path():
@@ -33,28 +50,42 @@ def config_path():
 def load_config():
     path = config_path()
     if not os.path.exists(path):
-        save_config(dict(DEFAULTS))
+        save_config(_with_defaults({}))
     with open(path, "r", encoding="utf-8") as handle:
         data = json.load(handle)
     if not isinstance(data, dict):
         raise ValueError("Config file must be a JSON object")
+    filled, changed = _with_defaults(data)
+    if changed:
+        save_config(filled)
+    return filled
+
+
+def _with_defaults(data):
+    """Fill in every missing top-level and section key. Returns (data, changed).
+
+    The `limits` default is materialised here rather than stored in DEFAULTS so
+    that `backend.limits.DEFAULTS` stays the single source of truth.
+    """
     changed = False
-    for key, value in DEFAULTS.items():
+    defaults = dict(DEFAULTS)
+    defaults["limits"] = _section_defaults("limits")
+    for key, value in defaults.items():
         if key not in data:
             data[key] = value
             changed = True
-    storage = data.get("storage")
-    if not isinstance(storage, dict):
-        data["storage"] = dict(DEFAULTS["storage"])
-        changed = True
-    else:
-        for key, value in DEFAULTS["storage"].items():
-            if key not in storage:
-                storage[key] = value
+    for name in SECTION_KEYS:
+        section = data.get(name)
+        wanted = defaults.get(name) or _section_defaults(name)
+        if not isinstance(section, dict):
+            data[name] = dict(wanted)
+            changed = True
+            continue
+        for key, value in wanted.items():
+            if key not in section:
+                section[key] = value
                 changed = True
-    if changed:
-        save_config(data)
-    return data
+    return data, changed
 
 
 def save_config(data):

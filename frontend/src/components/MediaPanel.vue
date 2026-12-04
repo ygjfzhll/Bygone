@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, ApiError } from '../lib/api'
 import { loadAll, state } from '../lib/store'
 import FolderPicker from './FolderPicker.vue'
 import MapView from './MapView.vue'
 import TimelineList from './TimelineList.vue'
+import UploadPanel from './UploadPanel.vue'
 
 // Optional v-model:open for the parent; when unbound it simply tracks the
 // details element locally. MapView needs this flag to initialise Leaflet only
@@ -19,7 +20,30 @@ const importFile = ref<HTMLInputElement | null>(null)
 const jobId = ref('')
 const pickerOpen = ref(false)
 const suggesting = ref(false)
+const uploadOpen = ref(false)
+const quota = ref<{ used: number; quota: number | null; free: number | null } | null>(null)
 let pollTimer = 0
+
+/** Read the storage budget; a failure here must not break the panel. */
+async function refreshQuota(): Promise<void> {
+  try {
+    const info = await api.quota()
+    quota.value = info.storage
+  } catch (error) {
+    console.error('Failed to read quota', error)
+  }
+}
+
+function formatMb(value: number): string {
+  return value >= 1024 ? (value / 1024).toFixed(1) + ' GB' : Math.round(value) + ' MB'
+}
+
+const quotaText = computed(() => {
+  if (!quota.value) return ''
+  const used = formatMb(quota.value.used / (1024 * 1024))
+  if (!quota.value.quota) return `已用 ${used}`
+  return `已用 ${used} / ${formatMb(quota.value.quota / (1024 * 1024))}`
+})
 
 function openPicker(): void {
   pickerOpen.value = true
@@ -73,7 +97,17 @@ async function refresh(): Promise<void> {
 
 function onToggle(event: Event): void {
   open.value = (event.target as HTMLDetailsElement).open
+  if (open.value) void refreshQuota()
 }
+
+/** Storage moves when photos land, so the badge follows the panel opening. */
+watch(open, (value) => {
+  if (value) void refreshQuota()
+})
+
+onMounted(() => {
+  if (open.value) void refreshQuota()
+})
 
 async function scanFolder(): Promise<void> {
   const folder = folderPath.value.trim()
@@ -149,8 +183,9 @@ async function uploadToOss(): Promise<void> {
 
   try {
     const result = await api.uploadOss()
-    const problem = (result.errors || [])[0]
-    scanStatus.value = '已上传 ' + result.uploaded + ' 个，跳过 ' + result.skipped + ' 个。' + (problem ? ' 失败：' + problem : '')
+    const missing = (result.missing || [])[0]
+    scanStatus.value = `已排队 ${result.queued} 个，跳过 ${result.skipped} 个，还有 ${result.pending} 个在传。`
+      + (missing ? ' 有文件找不到了：' + missing : '')
   } catch (error) {
     // The legacy client showed the server detail bare for a failed response.
     scanStatus.value = error instanceof ApiError ? error.message || '上传失败' : '上传失败：' + errorMessage(error)
@@ -176,6 +211,12 @@ async function exportBackup(): Promise<void> {
 
 function chooseImport(): void {
   importFile.value?.click()
+}
+
+/** The upload panel is done; the storage badge and the timeline both moved. */
+async function onUploadClosed(): Promise<void> {
+  uploadOpen.value = false
+  await refreshQuota()
 }
 
 async function onImportChange(event: Event): Promise<void> {
@@ -207,6 +248,7 @@ async function onImportChange(event: Event): Promise<void> {
       <button id="browseBtn" type="button" @click="openPicker">浏览…</button>
       <button id="scanBtn" type="button" :disabled="scanning" @click="scanFolder">扫描</button>
       <button v-if="scanning" id="cancelScanBtn" type="button" @click="cancelScan">取消</button>
+      <button id="uploadPhotosBtn" type="button" @click="uploadOpen = !uploadOpen">上传照片</button>
       <button id="uploadOssBtn" type="button" :disabled="uploading" @click="uploadToOss">上传到 OSS</button>
       <button id="exportBtn" type="button" @click="exportBackup">导出备份</button>
       <button id="importBtn" type="button" @click="chooseImport">从备份恢复</button>
@@ -217,6 +259,7 @@ async function onImportChange(event: Event): Promise<void> {
         :disabled="suggesting"
         @click="suggestStages"
       >按照片自动分阶段</button>
+      <span v-if="quotaText" id="storageQuota" class="quota-badge" :title="'这台机器上属于你的照片占用'">{{ quotaText }}</span>
       <input
         id="importFile"
         ref="importFile"
@@ -227,6 +270,7 @@ async function onImportChange(event: Event): Promise<void> {
       >
     </div>
     <div id="scanStatus" class="status-msg">{{ scanStatus }}</div>
+    <UploadPanel v-if="uploadOpen" @close="onUploadClosed" />
     <MapView :map-data="state.mapData" :active="open" />
     <div id="timelineContainer" class="editor-list">
       <TimelineList :assets="state.assets" :persons="state.persons" :milestones="state.milestones" />
@@ -235,3 +279,13 @@ async function onImportChange(event: Event): Promise<void> {
     <FolderPicker v-if="pickerOpen" :initial-path="folderPath" @close="pickerOpen = false" @select="onFolderChosen" />
   </details>
 </template>
+
+<style scoped>
+.quota-badge {
+  align-self: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+  white-space: nowrap;
+}
+</style>

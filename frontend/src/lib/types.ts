@@ -156,7 +156,50 @@ export interface AiDraft {
   kind: 'event' | 'period' | 'multiple'
   items: AiDraftItem[]
   notes: string[]
-  engine: 'local' | 'ai' | 'local-fallback'
+  engine: 'local' | 'ai' | 'local-fallback' | 'local-quota'
+  /** Present when the caller is signed in: today's AI budget and what is left. */
+  ai_quota?: QuotaBucket
+}
+
+/** Public ceilings the login page needs before anybody is signed in. */
+export interface LimitsInfo {
+  limits: {
+    require_invite: boolean
+    max_upload_mb: number
+    upload_part_mb: number
+    storage_quota_mb: number
+    ai_daily_quota: number
+  }
+  /** False means an invite code is required; the first account never needs one. */
+  registration_open: boolean
+}
+
+export interface QuotaBucket {
+  quota: number
+  used: number
+  remaining: number
+  reset_at?: string
+}
+
+export interface QuotaInfo {
+  ai: QuotaBucket
+  storage: { quota: number; used: number; free: number | null }
+  oss_pending: number
+}
+
+/** An invite code as the admin panel sees it. */
+export interface InviteRow {
+  id: number
+  code: string
+  uses_allowed: number
+  uses_taken: number
+  uses_left: number
+  active: boolean
+  revoked: boolean
+  expires_at: string | null
+  created_at: string | null
+  created_by_name: string | null
+  used_by: string[]
 }
 
 export interface AiSettings {

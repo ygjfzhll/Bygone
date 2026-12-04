@@ -23,6 +23,32 @@ def convert_to_degrees(value, ref):
     except Exception:
         return None
 
+
+# Real cameras put DateTimeOriginal in the Exif sub-IFD, not in IFD0, so
+# `getexif().items()` alone never sees it and every photo fell back to the file
+# mtime marked 'inferred'. 0x8769 is the pointer to that sub-IFD.
+EXIF_SUB_IFD = 0x8769
+
+
+def _tagged_items(exif):
+    """IFD0 tags followed by the Exif sub-IFD's, as (tag_name, value) pairs."""
+    pairs = [(ExifTags.TAGS.get(tag_id, tag_id), value) for tag_id, value in exif.items()]
+    get_ifd = getattr(exif, "get_ifd", None)
+    if callable(get_ifd):
+        try:
+            sub = get_ifd(EXIF_SUB_IFD) or {}
+        except Exception:
+            sub = {}
+        pairs.extend((ExifTags.TAGS.get(tag_id, tag_id), value) for tag_id, value in sub.items())
+    return pairs
+
+
+def _first_tag(pairs, wanted):
+    for name, value in pairs:
+        if name == wanted and value:
+            return str(value).strip()
+    return None
+
 def extract_exif_data(file_path):
     shooting_time = None
     time_confidence = 'unknown'
@@ -33,20 +59,12 @@ def extract_exif_data(file_path):
         with Image.open(file_path) as img:
             exif = img.getexif()
             if exif:
-                # Find DateTimeOriginal (36867) or DateTime (306)
-                for tag_id, value in exif.items():
-                    tag = ExifTags.TAGS.get(tag_id, tag_id)
-                    if tag == 'DateTimeOriginal' and value:
-                        shooting_time = str(value).strip()
-                        time_confidence = 'exif'
-                        break
-                if not shooting_time:
-                    for tag_id, value in exif.items():
-                        tag = ExifTags.TAGS.get(tag_id, tag_id)
-                        if tag == 'DateTime' and value:
-                            shooting_time = str(value).strip()
-                            time_confidence = 'exif'
-                            break
+                pairs = _tagged_items(exif)
+                # DateTimeOriginal wins over DateTime: it is when the shutter
+                # fired, not when the file was last rewritten by an editor.
+                shooting_time = _first_tag(pairs, 'DateTimeOriginal') or _first_tag(pairs, 'DateTime')
+                if shooting_time:
+                    time_confidence = 'exif'
 
                 # GPSInfo
                 gps_info = None

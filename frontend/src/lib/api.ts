@@ -6,7 +6,9 @@ import type {
   Asset,
   FriendRow,
   FsListing,
+  InviteRow,
   LifeEvent,
+  LimitsInfo,
   MapData,
   Me,
   Milestone,
@@ -14,6 +16,7 @@ import type {
   NodeMedia,
   Person,
   Profile,
+  QuotaInfo,
   ScanJob,
   SearchRow,
   ShareRow,
@@ -63,8 +66,8 @@ function send(method: string, body: unknown): RequestInit {
 
 export const api = {
   // Accounts
-  register: (username: string, password: string) =>
-    request<Me>('/api/register', send('POST', { username, password })),
+  register: (username: string, password: string, invite?: string) =>
+    request<Me>('/api/register', send('POST', { username, password, invite: invite || null })),
   login: (username: string, password: string) =>
     request<Me>('/api/login', send('POST', { username, password })),
   logout: () => request<{ status: string }>('/api/logout', { method: 'POST' }),
@@ -107,8 +110,24 @@ export const api = {
   scanStatus: (jobId: string) => request<ScanJob>('/api/scan/' + encodeURIComponent(jobId)),
   cancelScan: (jobId: string) =>
     request<ScanJob>('/api/scan/' + encodeURIComponent(jobId) + '/cancel', { method: 'POST' }),
-  uploadOss: () => request<{ uploaded: number; skipped: number; errors?: string[] }>('/api/upload-oss', { method: 'POST' }),
+  uploadOss: () =>
+    request<{ queued: number; skipped: number; missing?: string[]; pending: number }>('/api/upload-oss', { method: 'POST' }),
   mapData: () => request<MapData>('/api/map'),
+
+  /**
+   * Public ceilings. Readable without a session on purpose: the login page has
+   * to know whether an invite code is required before anybody can sign in.
+   */
+  limits: () => request<LimitsInfo>('/api/limits'),
+  quota: () => request<QuotaInfo>('/api/ai/quota'),
+
+  // Invite codes (admin)
+  listInvites: () => request<{ invites: InviteRow[] }>('/api/invites'),
+  createInvites: (count = 1, uses = 1, days = 30) =>
+    request<{ invites: InviteRow[] }>('/api/invites', send('POST', { count, uses, days })),
+  revokeInvite: (id: number) => request<{ status: string }>(`/api/invites/${id}`, { method: 'DELETE' }),
+  checkInvite: (code: string) =>
+    request<{ ok: boolean; reason?: string; uses_left?: number }>('/api/invites/check', send('POST', { code })),
 
   // Star layout
   getStars: () => request<Record<string, { x: number; y: number }>>('/api/stars'),
@@ -120,7 +139,7 @@ export const api = {
     const body = new FormData()
     body.append('node_key', nodeKey)
     for (const file of Array.from(files)) body.append('files', file)
-    return request<{ saved: number; errors?: string[] }>('/api/nodes/media', { method: 'POST', body })
+    return request<{ saved: number; deduped?: number; errors?: string[] }>('/api/nodes/media', { method: 'POST', body })
   },
   mediaUrl: (path: string) => '/api/media/file?path=' + encodeURIComponent(path),
   /** Cached server-side preview; falls back to the original when generation fails. */

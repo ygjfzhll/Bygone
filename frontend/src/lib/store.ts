@@ -226,8 +226,8 @@ export async function login(username: string, password: string): Promise<void> {
   await loadAll()
 }
 
-export async function register(username: string, password: string): Promise<void> {
-  await api.register(username, password)
+export async function register(username: string, password: string, invite?: string): Promise<void> {
+  await api.register(username, password, invite)
   const me = await api.me()
   if (!me) throw new Error('注册后没有进入，请再试一次')
   state.me = me

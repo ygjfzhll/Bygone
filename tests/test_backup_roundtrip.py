@@ -16,7 +16,22 @@ import urllib.error
 import urllib.request
 
 BASE = os.environ.get("BYGONE_TEST_URL", "http://127.0.0.1:8000")
+# The pre-import snapshot is written by the server, under the server's own
+# storage/. When the server runs from a scratch directory (scripts/dev-server.sh
+# does, so test uploads never land in the repository) that path is not relative
+# to this process's cwd, and checking it here would fail for a reason that has
+# nothing to do with backups. Point this at the server's cwd to check it anyway.
+SERVER_ROOT = os.environ.get("BYGONE_SERVER_ROOT", "")
 USER = "backup" + str(int(time.time()))[-6:]
+
+
+def server_path(relative):
+    """A server-side path as this process can open it."""
+    if not relative:
+        return relative
+    if os.path.isabs(relative) or not SERVER_ROOT:
+        return relative
+    return os.path.join(SERVER_ROOT, relative.replace("\\", "/"))
 
 jar = http.cookiejar.CookieJar()
 opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
@@ -79,7 +94,7 @@ def main():
     status, result = call("/api/backup", payload, "POST")
     check("导入成功", status == 200, status)
     snapshot = (result or {}).get("snapshot")
-    check("导入前生成了快照", bool(snapshot) and os.path.isfile(snapshot), snapshot)
+    check("导入前生成了快照", bool(snapshot) and os.path.isfile(server_path(snapshot)), snapshot)
 
     _, after_events = call("/api/events")
     _, after_profile = call("/api/profile")

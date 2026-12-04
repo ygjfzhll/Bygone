@@ -1,0 +1,37 @@
+{
+  "_comment": [
+    "Throwaway config for tests and local development. It carries no password:",
+    "the database DSN comes from BYGONE_DSN (scripts/dev-server.sh defaults to",
+    "the preview_demo schema, the only one a test run may touch), and the AI",
+    "section is deliberately local-only so a test never bills a real gateway.",
+    "",
+    "scripts/selftest.sh derives two throwaway copies of this file and flips",
+    "require_invite in each, because the schema-level tests register several",
+    "users with no invite code while the HTTP test is the one that checks the",
+    "gate. scripts/dev-server.sh defaults to /tmp/bygone-test/config.http.json.",
+    "",
+    "admin_username/admin_password only matter on a schema that has no users",
+    "yet: the first account is created from them and becomes the admin."
+  ],
+  "admin_username": "root",
+  "admin_password": "root-test-123",
+  "storage": {
+    "provider": "local"
+  },
+  "ai": {
+    "provider": "local"
+  },
+  "limits": {
+    "require_invite": true,
+    "login_rate": 10,
+    "register_rate": 20,
+    "write_rate": 120,
+    "ai_rate": 30,
+    "upload_rate": 600,
+    "trust_proxy_headers": false,
+    "ai_daily_quota": 20,
+    "storage_quota_mb": 2048,
+    "max_upload_mb": 512,
+    "upload_part_mb": 4
+  }
+}

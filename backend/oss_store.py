@@ -66,7 +66,11 @@ def _require_ready(storage):
 def upload_file(user_id, file_path):
     storage = storage_settings()
     if storage.get("provider") != "oss":
-        raise ValueError("存储没有设为 oss")
+        # Nothing to do, and not an error: local-first is the default and the
+        # background uploader calls this for every finished upload. Raising here
+        # only produced noise in the logs of an installation that never asked
+        # for cloud copies.
+        return None
     endpoint, bucket, key_id, secret = _require_ready(storage)
     if not os.path.isfile(file_path):
         raise ValueError("本机文件不存在")

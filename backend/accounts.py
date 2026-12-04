@@ -44,7 +44,7 @@ def public_user(row):
     }
 
 
-def register_user(username, password):
+def register_user(username, password, invite=None):
     username = username.strip()
     if len(username) < 2 or len(password) < 6:
         raise ValueError("用户名至少 2 个字，密码至少 6 位")
@@ -56,19 +56,31 @@ def register_user(username, password):
     if cursor.fetchone():
         conn.close()
         raise ValueError("这个用户名已经有人用了")
-    cursor.execute(
-        "INSERT INTO users (username, password_hash, is_admin) VALUES (%s, %s, FALSE) RETURNING id, username, is_admin",
-        (username, hash_password(password)),
-    )
-    user = cursor.fetchone()
-    assign_role(cursor, user["id"], "member")
-    user = attach_access(cursor, user)
-    if first:
-        for table in ("user_profile", "milestones", "persons", "assets", "life_events", "star_positions"):
-            cursor.execute(f"UPDATE {table} SET user_id = %s WHERE user_id IS NULL", (user["id"],))
-    token = _new_session(cursor, user["id"])
-    conn.commit()
-    conn.close()
+    try:
+        cursor.execute(
+            "INSERT INTO users (username, password_hash, is_admin) VALUES (%s, %s, FALSE) RETURNING id, username, is_admin",
+            (username, hash_password(password)),
+        )
+        user = cursor.fetchone()
+        assign_role(cursor, user["id"], "member")
+        # Spent in the same transaction as the account, so a registration that
+        # fails after this point cannot burn somebody's invite. The very first
+        # account is exempt: without that the product cannot bootstrap.
+        if not first:
+            from backend.invites import consume as consume_invite
+
+            consume_invite(cursor, invite, user["id"])
+        user = attach_access(cursor, user)
+        if first:
+            for table in ("user_profile", "milestones", "persons", "assets", "life_events", "star_positions"):
+                cursor.execute(f"UPDATE {table} SET user_id = %s WHERE user_id IS NULL", (user["id"],))
+        token = _new_session(cursor, user["id"])
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
     return public_user(user), token
 
 
