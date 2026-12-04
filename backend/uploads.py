@@ -79,13 +79,43 @@ def _oss_worker():
 
 
 def queue_oss_upload(user_id, path):
-    """Hand a finished file to the background uploader."""
+    """Hand a finished file to the background uploader, if there is anywhere to send it.
+
+    Returns True when the file was actually queued. A local-first install — the
+    default, and the promise this product makes — queues nothing: `upload_file()`
+    would only return None for every single file, so the queue would just be a
+    list of work that is known in advance to do nothing.
+
+    The credential check is not decoration. An install that says
+    `provider: "oss"` but has never exported BYGONE_OSS_ACCESS_KEY_ID would
+    otherwise swallow one silent exception per file in the worker below and
+    report "uploaded" while `object_key` stayed NULL forever. Saying "not
+    queued, because cloud storage is not configured" is the only honest answer,
+    and the caller turns it into a count the UI can show.
+    """
+    from backend.oss_store import missing_credentials, storage_settings
+
+    storage = storage_settings()
+    if storage.get("provider") != "oss":
+        return False
+    if missing_credentials():
+        return False
+
     global _OSS_WORKER
     with _OSS_LOCK:
         if _OSS_WORKER is None or not _OSS_WORKER.is_alive():
             _OSS_WORKER = threading.Thread(target=_oss_worker, daemon=True, name="oss-upload")
             _OSS_WORKER.start()
     _OSS_QUEUE.put((user_id, path))
+    return True
+
+
+def oss_configured():
+    """True when a finished file would actually go somewhere in the cloud."""
+    from backend.oss_store import missing_credentials, storage_settings
+
+    storage = storage_settings()
+    return storage.get("provider") == "oss" and not missing_credentials()
 
 
 def oss_queue_depth():
@@ -446,7 +476,10 @@ def complete_upload(upload_id, user_id):
     finally:
         conn.close()
 
-    queue_oss_upload(user_id, target)
+    # Not queued on a local-first install (the default): see queue_oss_upload.
+    # Telling the caller whether a cloud copy happened is what keeps "uploaded"
+    # from meaning "we put it on the local disk and hoped".
+    queued_oss = queue_oss_upload(user_id, target)
     return {
         "status": "done",
         "deduped": False,
@@ -457,6 +490,8 @@ def complete_upload(upload_id, user_id):
         "shooting_time": shooting_time,
         "time_confidence": confidence,
         "content_hash": checksum,
+        "oss_queued": queued_oss,
+        "oss_configured": oss_configured(),
     }
 
 
@@ -564,7 +599,7 @@ def save_small_upload(user_id, filename, chunks, node_key=None):
         conn.commit()
     finally:
         conn.close()
-    queue_oss_upload(user_id, target)
+    queued_oss = queue_oss_upload(user_id, target)
     return {
         "status": "done",
         "deduped": False,
@@ -575,6 +610,8 @@ def save_small_upload(user_id, filename, chunks, node_key=None):
         "shooting_time": shooting_time,
         "time_confidence": confidence,
         "content_hash": checksum,
+        "oss_queued": queued_oss,
+        "oss_configured": oss_configured(),
     }
 
 

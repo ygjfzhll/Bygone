@@ -43,6 +43,29 @@ def _section_defaults(name):
     return dict(value) if isinstance(value, dict) else {}
 
 
+# Keys whose value must never be read back over the API. They are written to
+# config.json by an operator and read from the environment or from disk by the
+# code that needs them; nothing ever needs to see them again, so the honest
+# answer to "what is my OSS secret" is "I am not going to tell you".
+SECRET_KEYS = frozenset({"oss_access_key_secret", "api_key"})
+
+
+def mask_secrets(section):
+    """Copy of a config section with every secret value replaced by "".
+
+    Key *names* survive, so a UI can still render the right fields; values do
+    not. A masked empty string is not the same as an absent key: an absent key
+    would make a settings form think the field does not exist.
+    """
+    if not isinstance(section, dict):
+        return section
+    masked = dict(section)
+    for key in list(masked):
+        if key in SECRET_KEYS and masked[key]:
+            masked[key] = ""
+    return masked
+
+
 def config_path():
     return os.environ.get("BYGONE_CONFIG", CONFIG_PATH)
 

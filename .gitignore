@@ -7,6 +7,9 @@ config/config.json
 *.db
 .env
 storage/thumbs/
+# 用户上传的照片是别人的隐私，永远不该进版本库。
+# storage/thumbs 与 storage/backups 是派生产物，storage/<user_id>/ 才是原件。
+storage/*/
 
 # Vue frontend build output and dependencies
 frontend/node_modules/

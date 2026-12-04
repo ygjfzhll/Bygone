@@ -810,6 +810,56 @@ def main():
             break
     check("连续 30 次匿名读上限不被限流", status == 200, status)
 
+    print("\n[16] 上传接口不撒谎：说清楚文件到底在哪儿")
+    set_limits(upload_part_mb=4)
+    honest = make_jpeg(400, 300, seed=71)
+    init_h, parts_h, done_h = chunked_upload(uploader, "说清楚位置%d.jpg" % int(time.time()), honest)
+    check("本地部署下 complete 明说没有排队上云",
+          done_h.get("status") == "done" and done_h.get("oss_queued") is False, done_h)
+    check("complete 说清楚这台机器有没有配云端",
+          done_h.get("oss_configured") is False, done_h)
+    status, body = uploader.post_multipart("/api/nodes/media", {"node_key": "birth"},
+                                           [("files", "节点图%d.jpg" % int(time.time()), honest)])
+    check("节点上传也报 oss_queued / oss_configured",
+          status == 200 and body.get("oss_queued") == 0 and body.get("oss_configured") is False,
+          (status, body))
+
+    print("\n[17] 配置里的密钥不会从写接口漏出去")
+    # Written through the API rather than set_limits(): this is exactly the path
+    # that used to echo the stored secret back in the response body.
+    secret_id = "LTAI-TEST-%s" % SUFFIX
+    secret_value = "SUPER-SECRET-%s" % SUFFIX
+    status, body = admin.call("/api/config", {"key": "storage", "value": {
+        "provider": "local", "oss_endpoint": "oss-cn-test.aliyuncs.com", "oss_bucket": "bygone-test",
+        "oss_access_key_id": secret_id, "oss_access_key_secret": secret_value}}, "PUT")
+    leaked = [needle for needle in (secret_id, secret_value) if needle in json.dumps(body)]
+    check("写配置的回执不带密钥", status == 200 and not leaked, (status, leaked, body))
+    check("回执里 storage 段是打了码的形状",
+          isinstance(body.get("storage"), dict) and body["storage"].get("oss_access_key_secret") == "",
+          body.get("storage"))
+    status, body = admin.call("/api/config")
+    leaked = [needle for needle in (secret_id, secret_value) if needle in json.dumps(body)]
+    check("读配置也不带密钥", status == 200 and not leaked, (status, leaked))
+    # A settings form round-trips what it was shown, so blanks mean "unchanged" —
+    # otherwise saving an unrelated field would wipe the credentials.
+    admin.call("/api/config", {"key": "storage", "value": {
+        "provider": "oss", "oss_endpoint": "oss-cn-test.aliyuncs.com", "oss_bucket": "bygone-test",
+        "oss_access_key_id": "", "oss_access_key_secret": ""}}, "PUT")
+    # Read the stored section back from disk rather than through the API: the API
+    # answer is masked on purpose, so it cannot be used to prove what was kept.
+    with open(CONFIG, "r", encoding="utf-8") as _handle:
+        kept = (json.load(_handle).get("storage") or {})
+    check("表单回传空密钥不会抹掉已存的密钥",
+          kept.get("oss_access_key_id") == secret_id and kept.get("oss_access_key_secret") == secret_value,
+          {k: ("<set>" if v else "<empty>") for k, v in kept.items() if "key" in k or "secret" in k})
+    check("同一次提交里的非密钥改动照样生效",
+          kept.get("provider") == "oss" and kept.get("oss_bucket") == "bygone-test", kept)
+    admin.call("/api/config", {"key": "storage", "value": {
+        "provider": "local", "oss_endpoint": "", "oss_bucket": "",
+        "oss_access_key_id": "", "oss_access_key_secret": ""}}, "PUT")
+    status, body = uploader.call("/api/config")
+    check("普通成员读不到配置", status in (401, 403), (status, body))
+
     print("\n%d 项通过，%d 项失败" % (PASS, len(FAIL)))
     if FAIL:
         print("失败项:")

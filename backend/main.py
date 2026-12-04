@@ -178,24 +178,51 @@ class UploadInitRequest(BaseModel):
 
 SECRET_KEYS = {"database_dsn", "oss_access_key_secret", "password", "password_hash"}
 
+# Per-section secrets, so a write to one of these sections can tell "leave this
+# alone" (an empty string echoed back from a masked GET) from "clear it".
+SECRET_MASKS = {
+    "storage": ("oss_access_key_id", "oss_access_key_secret"),
+    "ai": ("api_key",),
+}
+
+
+def _mask_section(section, keys):
+    values = dict(section)
+    for key in keys:
+        if values.get(key):
+            values[key] = ""
+    return values
+
+
 def public_config():
+    """The whole config with every secret replaced by "".
+
+    Nothing ever needs to read a secret back over HTTP: the code that uses them
+    reads them from disk or from the environment. Returning them only creates a
+    way to lose them — one stolen admin session would otherwise be worth a
+    stolen cloud-storage key, and a settings form that round-trips this payload
+    would republish the secret into its own text field.
+    """
     data = load_config()
     hidden = {}
     for key, value in data.items():
         if key in SECRET_KEYS:
             hidden[key] = ""
-        elif key == "storage" and isinstance(value, dict):
-            storage = dict(value)
-            if storage.get("oss_access_key_secret"):
-                storage["oss_access_key_secret"] = ""
-            hidden[key] = storage
-        elif key == "ai" and isinstance(value, dict):
-            ai_config = dict(value)
-            if ai_config.get("api_key"):
-                ai_config["api_key"] = ""
-            hidden[key] = ai_config
+        elif key in SECRET_MASKS and isinstance(value, dict):
+            hidden[key] = _mask_section(value, SECRET_MASKS[key])
         else:
             hidden[key] = value
+    return hidden
+
+
+def _masked(data):
+    """A response body shaped exactly like public_config()'s output."""
+    hidden = dict(data)
+    for key, value in hidden.items():
+        if key in SECRET_KEYS:
+            hidden[key] = ""
+        elif key in SECRET_MASKS and isinstance(value, dict):
+            hidden[key] = _mask_section(value, SECRET_MASKS[key])
     return hidden
 
 @app.post("/api/register")
@@ -271,21 +298,52 @@ def api_me(request: Request):
 @app.get("/api/config")
 def api_get_config():
     require_permission("config.manage")
+    # public_config masks every secret, and this is the only read path that
+    # answers with config. Returning the real OSS secret and AI key would turn
+    # one stolen admin session into a stolen cloud-storage key — and a settings
+    # form that round-trips this payload would republish the secret into its own
+    # text field.
     return public_config()
+
+
+def _merge_masked(section_name, incoming):
+    """Overlay `incoming` on the stored section, keeping any secret left blank.
+
+    A masked GET returns "" for secrets, so a round-tripped form would otherwise
+    write "" over the real value and silently disable OSS or AI. An empty string
+    therefore means "unchanged", not "clear it" — clearing is a deliberate edit
+    of config.json on the server, which is where the secret lives anyway.
+    """
+    current = load_config().get(section_name) or {}
+    if not isinstance(current, dict):
+        current = {}
+    merged = dict(current)
+    for key, value in dict(incoming or {}).items():
+        if key in SECRET_MASKS.get(section_name, ()) and value == "":
+            continue
+        merged[key] = value
+    return merged
+
 
 @app.post("/api/config")
 def api_add_config(req: ConfigWrite):
     require_permission("config.manage")
     try:
-        return add_config(req.key, req.value)
+        return _masked(add_config(req.key, req.value))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
 
 @app.put("/api/config")
 def api_set_config(req: ConfigWrite):
     require_permission("config.manage")
+    value = req.value
+    # The storage and ai sections are written as a whole by the settings form,
+    # so a blank secret in the payload has to mean "keep what is on disk".
+    if req.key in SECRET_MASKS and isinstance(value, dict):
+        value = _merge_masked(req.key, value)
     try:
-        return set_config(req.key, req.value)
+        return _masked(set_config(req.key, value))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -293,7 +351,10 @@ def api_set_config(req: ConfigWrite):
 def api_delete_config(key: str):
     require_permission("config.manage")
     try:
-        return delete_config(key)
+        # Masked like every other config response: a successful DELETE used to
+        # echo the whole surviving config with the real secrets in it, which is
+        # the one moment nobody is looking at the screen.
+        return _masked(delete_config(key))
     except KeyError:
         raise HTTPException(status_code=404, detail="Config key not found")
     except ValueError as exc:
@@ -415,6 +476,23 @@ def startup_event():
         print("[bygone] cleared %d abandoned upload session(s)" % swept)
     for key in plaintext_secrets_in_config():
         print("[bygone] warning: config/config.json still contains " + key + "; it is ignored, delete it and use the BYGONE_OSS_* environment variables")
+    # The loud version of the same honesty the upload endpoints apply. Saying
+    # `provider: "oss"` with no key exported is the state that silently loses
+    # every cloud copy: the background worker gets an exception per file, the
+    # local copy stays, and nothing anywhere tells the operator. One line at
+    # boot costs nothing and is the difference between "it went to the cloud"
+    # and "it looks like it went to the cloud".
+    storage = storage_settings()
+    if storage.get("provider") == "oss":
+        absent = missing_credentials()
+        if absent:
+            print("[bygone] warning: storage.provider is 'oss' but these are not set: "
+                  + " / ".join(absent) + " — files will stay local only, with no cloud copy")
+        else:
+            print("[bygone] cloud copies on: bucket=%s endpoint=%s"
+                  % (storage.get("oss_bucket"), storage.get("oss_endpoint")))
+    else:
+        print("[bygone] storage is local only; uploads are not copied to any cloud bucket")
 
 
 @app.post("/api/upload-oss")
@@ -474,12 +552,19 @@ def api_node_media(request: Request, node_key: str = Form(...), files: List[Uplo
     handler in a threadpool where blocking is fine. An async generator cannot be
     handed to a sync writer, and draining it into a list first would put the
     whole file back in memory — the exact thing this rewrite was for.
+
+    The reply separates `saved` from `oss_queued`. "Saved" means "is in the
+    archive", which is true on a local-only install too; without the second
+    number the caller cannot tell a file that reached the bucket from one that
+    never left this disk. `oss_configured` says which world we are in, so the
+    UI can stop promising a cloud copy it is not going to make.
     """
     user_id = require_user_id()
     ratelimit.guard(request, "upload", user_id)
     saved = 0
     errors = []
     deduped = 0
+    oss_queued = 0
     for upload in files:
         name = os.path.basename(upload.filename or "memory")
 
@@ -495,11 +580,23 @@ def api_node_media(request: Request, node_key: str = Form(...), files: List[Uplo
             saved += 1
             if result.get("deduped"):
                 deduped += 1
+            # Counted separately from `saved` because "saved" means "is in the
+            # archive", which is true for a local-only install too. Without this
+            # the caller cannot tell a file that reached the cloud from one that
+            # never left this disk.
+            if result.get("oss_queued"):
+                oss_queued += 1
         except ValueError as exc:
             errors.append("%s：%s" % (name, exc))
         except Exception as exc:
             errors.append("%s：%s" % (name, exc))
-    return {"saved": saved, "deduped": deduped, "errors": errors[:6]}
+    return {
+        "saved": saved,
+        "deduped": deduped,
+        "oss_queued": oss_queued,
+        "oss_configured": upload_flow.oss_configured(),
+        "errors": errors[:6],
+    }
 
 
 @app.post("/api/uploads")

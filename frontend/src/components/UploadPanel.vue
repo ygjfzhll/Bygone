@@ -86,6 +86,16 @@ async function start(files: FileList | File[]): Promise<void> {
     if (totals.skipped) bits.push(`${totals.skipped} 个之前已收过，直接接上`)
     if (totals.failed) bits.push(`${totals.failed} 个没有成功`)
     note.value = bits.join('，') + (totals.sent ? `，共 ${formatBytes(totals.sent)}。` : '。')
+    // Where the files actually are. This install keeps everything on its own
+    // disk unless an operator has configured a cloud bucket; saying so here is
+    // what stops someone searching a bucket that was never going to receive
+    // anything. Only mentioned once the server has told us, so a failed run
+    // does not get a misleading "not copied to the cloud" tail.
+    if (totals.done && totals.ossConfigured === false) {
+      note.value += '文件保存在这台机器上，没有云端副本。'
+    } else if (totals.ossQueued) {
+      note.value += `其中 ${totals.ossQueued} 个已排队上传云端。`
+    }
   } catch (error) {
     note.value = '上传中断：' + (error instanceof Error ? error.message : String(error))
   } finally {

@@ -1,7 +1,9 @@
 # 交接：从哪里继续
 
-最后更新：2026-12-04。这一轮做的是「能不能给陌生人用」的两件硬骨头：
+最后更新：2026-12-04（第二轮）。这一轮做的是「能不能给陌生人用」的两件硬骨头：
 **② 闸门与配额**、**① 分片照片导入**。两件都做完了，并且有一条命令能全部自测。
+第二轮补的是**"照片到底去哪儿了"这件事不许撒谎**：上传接口现在会说清楚文件有没有真的
+排上云端，启动日志会点破 `provider: "oss"` 却没配密钥的状态，配置写接口不再回吐密钥。
 更完整的项目规则见 [AGENT.md](AGENT.md)，这份只讲"现在到哪了、下一步做什么"。
 
 ## 这一轮上线的东西
@@ -66,6 +68,38 @@
 **缺哪几片**，不只是缺几片），四个去重出口漏了 `asset_path`（`find_duplicate` SELECT 的列名是 `path`，
 前端读 `init?.asset_path` 会拿到空路径）。
 
+## 照片到底存在哪儿（这一轮补的"不许撒谎"）
+
+**默认就是本地磁盘，没有云端副本。** 落点是 `<服务器进程的 cwd>/storage/<user_id>/<内容摘要前16位>-<原文件名>`，
+`assets.path` 存的是**这个相对形态**（不是绝对路径），全仓库统一按 cwd 解析：`thumbs.py` 的
+`THUMB_DIR`、`main.py` 的 `BACKUP_DIR`、`FileResponse(row["path"])` 都是。所以**服务器的 cwd 决定照片落在哪**，
+换目录启动就等于换了一个 storage。
+
+`config/config.json` 的 `storage.provider` 决定要不要再推一份到 OSS：
+
+- `local`（默认）⇒ `queue_oss_upload()` 直接返回 `False`，后台上传线程根本不启动。
+- `oss` 但 `BYGONE_OSS_ACCESS_KEY_ID` / `BYGONE_OSS_ACCESS_KEY_SECRET` 没设 ⇒ **同样是 `False`**。
+  这是最容易踩的坑：配置写着 `oss`，看着像开了云备份，实际一个字节都推不出去，
+  `assets.object_key` 永远是 `NULL`。
+
+第二轮之前这里是**静默失败**的：worker 每个文件抛一次异常，日志里淹掉，接口照样回"上传成功"。
+现在三处都会说真话：
+
+| 位置 | 说什么 |
+| --- | --- |
+| 启动日志 | `provider` 是 `oss` 但缺凭证 ⇒ `warning: ... files will stay local only, with no cloud copy`；凭证齐 ⇒ `cloud copies on: bucket=... endpoint=...`；`local` ⇒ `storage is local only; uploads are not copied to any cloud bucket` |
+| 上传接口回执 | `complete_upload` / `save_small_upload` / `POST /api/nodes/media` 都带 `oss_queued`（这一个文件有没有排上云端）和 `oss_configured`（这台机器到底配没配云端）。两个字段分开，因为"没上云"有两种完全不同的原因：没配（正常）、配了但被拒（要查） |
+| 前端 | `UploadPanel` 收尾文案：没配云端就说「文件保存在这台机器上，没有云端副本。」，配了就说「其中 N 个已排队上传云端。」 |
+
+`POST /api/upload-oss`（管理员整库补推）在本地存储下**直接 400** 说明原因，而不是回一个
+`queued: 412` 然后每一个都被后台拒掉。
+
+同一轮还堵了个密钥泄漏：`POST|PUT|DELETE /api/config` 原来会把**整个存活配置连真密钥一起**回吐，
+其中 DELETE 那次正好是没人盯着屏幕的时刻。现在三个写接口都过 `_masked()`，形状和 `public_config()`
+一致；`_merge_masked()` 让表单回传的空字符串表示"别动它"而不是"清掉它"——否则一次普通的设置保存
+就会把 OSS 密钥和 AI key 抹成空，静默关掉云备份。**清密钥是去服务器上改 config.json 的 deliberate 动作**，
+不从 UI 走。
+
 ## 怎么验证（一条命令）
 
 ```bash
@@ -73,9 +107,10 @@
 ```
 
 它会：生成两份一次性配置 → 编译并 import 全部后端模块 → 起一个**只连 scratch schema** 的服务器 →
-跑权限/AI 解析/AI 设置/备份往返 → 跑 `tests/test_gates_uploads.py` 的 15 组 → 收尾杀服务器。
-当前是 **120 项 HTTP 检查 + 15 权限 + 15 AI 解析 + 18 AI 设置 + 9 备份，全过**
-（`FAILURES: 0`，9 个后端模块编译并 import 通过）。
+跑权限/AI 解析/AI 设置/备份往返 → 跑 `tests/test_gates_uploads.py` 的 17 组 → 收尾杀服务器。
+当前是 **130 项 HTTP 检查 + 15 权限 + 15 AI 解析 + 18 AI 设置 + 9 备份，全过**
+（`FAILURES: 0`，9 个后端模块编译并 import 通过）。前端那两步在 WSL 里会 skip（见下面第一条坑），
+要在 Windows 侧单独跑。
 
 单独跑某一组：
 

@@ -33,6 +33,9 @@ export interface UploadItem {
   /** Server-side path once done; used to show a thumbnail right away. */
   assetPath: string
   sha256: string
+  /** Set from the server's reply: did this file go to a cloud bucket? */
+  ossQueued?: boolean
+  ossConfigured?: boolean
 }
 
 export interface UploadTotals {
@@ -42,6 +45,15 @@ export interface UploadTotals {
   failed: number
   bytes: number
   sent: number
+  /** Files the server actually handed to its cloud uploader. */
+  ossQueued: number
+  /**
+   * Whether this install has a cloud bucket configured at all, or `null` before
+   * the server has said. Kept separate from `ossQueued` because "nothing went to
+   * the cloud" has two very different causes — no bucket configured, or a bucket
+   * that rejected every file — and only the first is normal.
+   */
+  ossConfigured: boolean | null
 }
 
 export interface UploadHooks {
@@ -113,6 +125,10 @@ interface CompleteReply {
   size?: number
   deduped?: boolean
   message?: string
+  /** True when the server actually handed this file to its cloud uploader. */
+  oss_queued?: boolean
+  /** Whether this install has a cloud bucket configured at all. */
+  oss_configured?: boolean
 }
 
 function json<T>(payload: string): T {
@@ -198,6 +214,10 @@ export async function uploadOne(
     if (signal?.aborted) return fail('已取消')
 
     let init: InitReply
+    // Reset per attempt: these come off the server's reply, and a resumed file
+    // that never reaches `complete` must not keep a stale "went to the cloud".
+    item.ossQueued = false
+    item.ossConfigured = undefined
     const resumeId = recall(item.file.name, item.file.size)
     if (resumeId) {
       // A previous attempt may have left parts on the server; ask before
@@ -325,6 +345,12 @@ export async function uploadOne(
     item.progress = 1
     item.sent = Number(done.size) || item.file.size
     item.assetPath = done.asset_path || ''
+    // `oss_queued` is the server saying whether this file is on its way to a
+    // cloud bucket. On a local-only install — the default — it is false, and
+    // claiming otherwise would be the exact lie that sent someone hunting
+    // through their bucket for a photo that never left this disk.
+    item.ossQueued = Boolean(done.oss_queued)
+    if (typeof done.oss_configured === 'boolean') item.ossConfigured = done.oss_configured
     item.message = done.deduped ? '收下了（和已有的一份相同，没有重复占空间）' : '收下了'
     emit()
     return item
@@ -364,7 +390,21 @@ export function makeItem(file: File): UploadItem {
 }
 
 export function totalsOf(items: UploadItem[]): UploadTotals {
-  const totals: UploadTotals = { total: items.length, done: 0, skipped: 0, failed: 0, bytes: 0, sent: 0 }
+  const totals: UploadTotals = {
+    total: items.length,
+    done: 0,
+    skipped: 0,
+    failed: 0,
+    bytes: 0,
+    sent: 0,
+    ossQueued: items.reduce((acc, item) => acc + (item.ossQueued ? 1 : 0), 0),
+    // Any item the server answered for tells us which world we are in; they all
+    // come from the same install, so the last one is as good as the first.
+    ossConfigured: items.reduce<boolean | null>(
+      (acc, item) => (typeof item.ossConfigured === 'boolean' ? item.ossConfigured : acc),
+      null
+    )
+  }
   for (const item of items) {
     if (item.phase === 'done') totals.done += 1
     else if (item.phase === 'skipped') totals.skipped += 1
