@@ -388,6 +388,14 @@ def delete_user(user_id):
             conn.close()
             raise ValueError("至少要留下一个管理员")
     cursor.execute("DELETE FROM sessions WHERE user_id = %s", (user_id,))
+    cursor.execute("DELETE FROM user_roles WHERE user_id = %s", (user_id,))
+    cursor.execute("DELETE FROM friendships WHERE requester_id = %s OR addressee_id = %s", (user_id, user_id))
+    cursor.execute("DELETE FROM shares WHERE owner_id = %s OR recipient_id = %s", (user_id, user_id))
+    cursor.execute("DELETE FROM ai_usage WHERE user_id = %s", (user_id,))
+    cursor.execute("DELETE FROM upload_sessions WHERE user_id = %s", (user_id,))
+    cursor.execute("DELETE FROM memory_vectors WHERE user_id = %s", (user_id,))
+    cursor.execute("DELETE FROM invite_uses WHERE user_id = %s", (user_id,))
+    cursor.execute("UPDATE invites SET created_by = NULL WHERE created_by = %s", (user_id,))
     cursor.execute("DELETE FROM event_persons WHERE event_id IN (SELECT id FROM life_events WHERE user_id = %s)", (user_id,))
     cursor.execute(
         "DELETE FROM asset_persons WHERE asset_path IN (SELECT path FROM assets WHERE user_id = %s) "

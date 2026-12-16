@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bygone 管理端</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Segoe UI", sans-serif;
+      background:
+        radial-gradient(900px 420px at 10% -10%, rgba(88, 70, 150, 0.28), transparent 60%),
+        #070b16;
+      color: #f8fafc;
+    }
+    main { width: min(980px, calc(100% - 48px)); margin: 0 auto; padding: 36px 0 72px; }
+    a { color: #fde68a; text-decoration: none; }
+    h1 { margin: 8px 0 6px; font-weight: 560; letter-spacing: 0.04em; }
+    h2 { margin: 0 0 14px; font-size: 18px; font-weight: 500; }
+    .muted { color: #94a3b8; }
+    .card {
+      margin-top: 22px;
+      padding: 22px;
+      border: 1px solid rgba(226, 232, 240, 0.12);
+      border-radius: 18px;
+      background: rgba(15, 23, 42, 0.72);
+    }
+    form, .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    input {
+      height: 40px;
+      min-width: 180px;
+      background: #0b1220;
+      color: inherit;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      padding: 0 12px;
+    }
+    button {
+      height: 40px;
+      background: transparent;
+      color: #fde68a;
+      border: 1px solid rgba(253, 230, 138, 0.35);
+      border-radius: 10px;
+      padding: 0 14px;
+      cursor: pointer;
+    }
+    button.danger { color: #fda4af; border-color: rgba(253, 164, 175, 0.35); }
+    .item {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 16px;
+      align-items: center;
+      padding: 14px 0;
+      border-top: 1px solid rgba(148, 163, 184, 0.16);
+    }
+    .name { font-size: 16px; }
+    #gate { max-width: 420px; display: grid; }
+    #gate input, #gate button { width: 100%; }
+  </style>
+</head>
+<body>
+  <main>
+    <p><a href="/">返回星空</a></p>
+    <h1>管理端</h1>
+    <p class="muted">这里只管理账号和邀请码，不打开任何人的照片或人生记录。</p>
+    <form id="gate">
+      <input id="username" placeholder="管理员用户名" autocomplete="username">
+      <input id="password" type="password" placeholder="密码" autocomplete="current-password">
+      <button type="submit">进入</button>
+      <div id="gateStatus" class="muted"></div>
+    </form>
+    <div id="app" hidden>
+      <section class="card">
+        <h2>用户</h2>
+        <form id="newUser">
+          <input id="newName" placeholder="新用户名">
+          <input id="newPassword" type="password" placeholder="密码">
+          <button type="submit">新建</button>
+        </form>
+        <div id="userStatus" class="muted"></div>
+        <div id="users"></div>
+      </section>
+      <section class="card">
+        <h2>邀请码</h2>
+        <form id="newInvite">
+          <input id="inviteCount" type="number" min="1" value="1" title="数量">
+          <button type="submit">生成</button>
+        </form>
+        <div id="inviteStatus" class="muted"></div>
+        <div id="invites"></div>
+      </section>
+    </div>
+  </main>
+  <script>
+    const gate = document.getElementById('gate');
+    const app = document.getElementById('app');
+    async function call(url, options) {
+      const response = await fetch(url, options);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail || '没有完成');
+      return data;
+    }
+    function escapeText(value) {
+      return String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+    }
+    async function loadUsers() {
+      const users = await call('/api/users');
+      document.getElementById('users').innerHTML = users.map((user) => {
+        const role = (user.roles || []).includes('admin') ? '管理员' : '普通用户';
+        const next = role === '管理员' ? 'member' : 'admin';
+        return '<div class="item"><div><strong>' + escapeText(user.username) + '</strong><div class="muted">' + role + '</div></div><div class="row"><button data-role="' + user.id + '" data-next="' + next + '">改角色</button><button data-reset="' + user.id + '">重设密码</button><button data-delete="' + user.id + '">删除</button></div></div>';
+      }).join('');
+    }
+    async function loadInvites() {
+      const data = await call('/api/invites');
+      document.getElementById('invites').innerHTML = (data.invites || []).map((row) => '<div class="item"><div><strong>' + escapeText(row.code) + '</strong><div class="muted">' + (row.active ? '可用' : '已停用') + '</div></div>' + (row.active ? '<button data-revoke="' + row.id + '">作废</button>' : '') + '</div>').join('');
+    }
+    async function enter() {
+      const me = await call('/api/me');
+      if (!me || !me.is_admin) {
+        gate.hidden = false;
+        app.hidden = true;
+        document.getElementById('gateStatus').textContent = me ? '这个账号不是管理员' : '';
+        return;
+      }
+      gate.hidden = true;
+      app.hidden = false;
+      await loadUsers();
+      await loadInvites();
+    }
+    gate.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      try {
+        await call('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: username.value.trim(), password: password.value }) });
+        await enter();
+      } catch (error) {
+        document.getElementById('gateStatus').textContent = error.message;
+      }
+    });
+    document.getElementById('newUser').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      try {
+        await call('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: newName.value.trim(), password: newPassword.value }) });
+        newName.value = '';
+        newPassword.value = '';
+        document.getElementById('userStatus').textContent = '已新建。';
+        await loadUsers();
+      } catch (error) {
+        document.getElementById('userStatus').textContent = error.message;
+      }
+    });
+    document.getElementById('users').addEventListener('click', async (event) => {
+      const role = event.target.closest('[data-role]');
+      const reset = event.target.closest('[data-reset]');
+      const remove = event.target.closest('[data-delete]');
+      try {
+        if (role) await call('/api/users/' + role.dataset.role + '/role', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: role.dataset.next }) });
+        if (reset) {
+          const password = prompt('输入新密码，至少 6 位');
+          if (!password) return;
+          await call('/api/users/' + reset.dataset.reset + '/password', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) });
+        }
+        if (remove) {
+          if (!confirm('删除这个用户及其记录？照片原文件不会删除。')) return;
+          await call('/api/users/' + remove.dataset.delete, { method: 'DELETE' });
+        }
+        document.getElementById('userStatus').textContent = '已更新。';
+        await loadUsers();
+      } catch (error) {
+        document.getElementById('userStatus').textContent = error.message;
+      }
+    });
+    document.getElementById('newInvite').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      try {
+        const data = await call('/api/invites', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ count: Number(inviteCount.value || 1), uses: 1, days: 30 }) });
+        document.getElementById('inviteStatus').textContent = '已生成：' + (data.invites || []).map((row) => row.code).join('、');
+        await loadInvites();
+      } catch (error) {
+        document.getElementById('inviteStatus').textContent = error.message;
+      }
+    });
+    document.getElementById('invites').addEventListener('click', async (event) => {
+      const button = event.target.closest('[data-revoke]');
+      if (!button) return;
+      try {
+        await call('/api/invites/' + button.dataset.revoke, { method: 'DELETE' });
+        await loadInvites();
+      } catch (error) {
+        document.getElementById('inviteStatus').textContent = error.message;
+      }
+    });
+    enter().catch(() => {});
+  </script>
+</body>
+</html>

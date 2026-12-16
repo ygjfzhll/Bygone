@@ -1519,6 +1519,13 @@ if os.path.exists("static"):
     VUE_INDEX = os.path.join("static", "dist", "index.html")
     LEGACY_INDEX = os.path.join("static", "index.html")
 
+    @app.get("/admin")
+    def read_admin():
+        path = os.path.join("static", "admin.html")
+        if not os.path.exists(path):
+            raise HTTPException(status_code=404, detail="管理端还没有准备好")
+        return FileResponse(path, headers={"Cache-Control": "no-store"})
+
     @app.get("/")
     def read_index():
         # The Vue client is the app now. The old single-file client stays
