@@ -19,7 +19,7 @@ DEFAULTS = {
     # --- gate ---------------------------------------------------------------
     # Registration needs an invite code (backend/invites.py). Off while the
     # product is single-user; the first account never needs one either way.
-    "require_invite": True,
+    "require_invite": False,
 
     # --- request rates (counts per bucket window; windows live in ratelimit.py)
     "login_rate": 10,
@@ -112,7 +112,7 @@ def upload_part_bytes():
 
 
 def require_invite():
-    return boolean_limit("require_invite", True)
+    return boolean_limit("require_invite", False)
 
 
 def public_limits():

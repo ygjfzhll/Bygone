@@ -47,15 +47,22 @@
     <aside>
       <strong>BYGONE</strong>
       <nav>
-        <button type="button" data-panel="users" class="active">用户模块</button>
+        <button type="button" data-panel="overview" class="active">总览</button>
+        <button type="button" data-panel="users">用户模块</button>
         <button type="button" data-panel="model">模型模块</button>
         <button type="button" data-panel="system">系统模块</button>
       </nav>
     </aside>
     <main>
-      <section id="users">
+      <section id="overview">
+        <h1>总览</h1>
+        <p class="muted">最近 5 分钟内有操作的登录账号。</p>
+        <div style="font-size:42px;margin-top:18px" id="activeUsers">0</div>
+        <div class="muted">当前在线人数</div>
+      </section>
+      <section id="users" hidden>
         <h1>用户模块</h1>
-        <p class="muted">管理注册用户和邀请码。</p>
+        <p class="muted">管理注册用户。</p>
         <form id="newUser" class="toolbar">
           <input id="newName" placeholder="新用户名">
           <input id="newPassword" type="password" placeholder="密码">
@@ -63,13 +70,7 @@
         </form>
         <div id="userStatus" class="muted"></div>
         <table><thead><tr><th>用户</th><th>角色</th><th>操作</th></tr></thead><tbody id="userRows"></tbody></table>
-        <h2>邀请码</h2>
-        <form id="newInvite" class="toolbar">
-          <input id="inviteCount" type="number" min="1" value="1">
-          <button class="action" type="submit">生成</button>
-        </form>
-        <div id="inviteStatus" class="muted"></div>
-        <div id="invites"></div>
+        
       </section>
       <section id="model" hidden>
         <h1>模型模块</h1>
@@ -111,8 +112,12 @@
     document.querySelectorAll('nav button').forEach((button) => button.addEventListener('click', () => {
       document.querySelectorAll('nav button').forEach((item) => item.classList.remove('active'));
       button.classList.add('active');
-      ['users','model','system'].forEach((id) => document.getElementById(id).hidden = id !== button.dataset.panel);
+      ['overview','users','model','system'].forEach((id) => document.getElementById(id).hidden = id !== button.dataset.panel);
     }));
+    async function loadOverview() {
+      const data = await call('/api/admin/overview');
+      document.getElementById('activeUsers').textContent = data.active_users;
+    }
     async function loadUsers() {
       const users = await call('/api/users');
       document.getElementById('userRows').innerHTML = users.map((user) => {
@@ -143,7 +148,7 @@
       const me = await call('/api/me');
       if (!me || !me.is_admin) { login.hidden = false; shell.hidden = true; return; }
       login.hidden = true; shell.hidden = false;
-      await loadUsers(); await loadInvites(); await loadModel(); await loadSystem();
+      await loadOverview(); await loadUsers(); await loadInvites(); await loadModel(); await loadSystem();
     }
     document.getElementById('gate').addEventListener('submit', async (event) => {
       event.preventDefault();

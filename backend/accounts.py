@@ -250,7 +250,7 @@ def assign_role(cursor, user_id, role_code):
 
 def _new_session(cursor, user_id):
     token = secrets.token_urlsafe(32)
-    cursor.execute("INSERT INTO sessions (token, user_id) VALUES (%s, %s)", (token, user_id))
+    cursor.execute("INSERT INTO sessions (token, user_id, last_seen) VALUES (%s, %s, NOW())", (token, user_id))
     return token
 
 
@@ -436,3 +436,18 @@ def set_user_role(user_id, role_code):
     conn.commit()
     conn.close()
     return 1
+
+def active_user_count():
+    require_admin()
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT COUNT(DISTINCT user_id) AS n
+        FROM sessions
+        WHERE last_seen >= NOW() - INTERVAL '5 minutes'
+        """
+    )
+    count = cursor.fetchone()["n"]
+    conn.close()
+    return int(count or 0)

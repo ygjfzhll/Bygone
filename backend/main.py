@@ -28,7 +28,7 @@ from backend.archive import (
     update_event, update_milestone, update_person,
 )
 from backend.config_store import add_config, delete_config, get_config, load_config, set_config
-from backend.accounts import bind_request_user, clear_session_cookie, ensure_admin, login_user, logout_user, create_user, delete_user, list_users, register_user, require_admin, require_permission, require_user_id, reset_user_password, set_session_cookie, set_user_role, OPEN_PATHS, COOKIE
+from backend.accounts import bind_request_user, clear_session_cookie, ensure_admin, login_user, logout_user, create_user, delete_user, active_user_count, list_users, register_user, require_admin, require_permission, require_user_id, reset_user_password, set_session_cookie, set_user_role, OPEN_PATHS, COOKIE
 from backend import invites as invite_gate
 from backend import ratelimit
 from backend import uploads as upload_flow
@@ -367,6 +367,10 @@ class NewUserRequest(BaseModel):
 
 class PasswordResetRequest(BaseModel):
     password: str
+
+@app.get("/api/admin/overview")
+def api_admin_overview():
+    return {"active_users": active_user_count()}
 
 @app.get("/api/users")
 def api_list_users():
