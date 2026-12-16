@@ -29,7 +29,7 @@ const kind = ref<AiDraft['kind']>('event')
 const items = ref<DraftForm[]>([])
 const notes = ref<string[]>([])
 const settingsOpen = ref(false)
-const canEditSettings = computed(() => Boolean(state.me?.is_admin))
+const canEditSettings = computed(() => Boolean(state.me && state.me.is_admin && (state.me.roles || []).includes('admin')))
 
 const persons = computed(() => state.persons || [])
 const canSave = computed(
