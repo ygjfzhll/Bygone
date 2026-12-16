@@ -161,7 +161,7 @@ interface LabelBox {
 }
 
 /** The empty-sky sentence, verbatim from the legacy renderer. */
-const EMPTY_SKY_TEXT = '先写下出生日期或一段经历，星星会按真实时间出现。'
+const EMPTY_SKY_TEXT = ''
 
 const HTML_ESCAPES: Record<string, string> = {
   '&': '&amp;',
@@ -556,6 +556,37 @@ export class StarField {
   // ---------------------------------------------------------------------------
   // Magic sky
   // ---------------------------------------------------------------------------
+
+  private drawEmptyJourney(width: number, height: number): void {
+    const ctx = this.ctx
+    const points: Array<[number, number]> = [
+      [width * 0.18, height * 0.68],
+      [width * 0.36, height * 0.58],
+      [width * 0.56, height * 0.48],
+      [width * 0.76, height * 0.36]
+    ]
+    ctx.save()
+    ctx.strokeStyle = 'rgba(253, 230, 138, 0.55)'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.moveTo(points[0][0], points[0][1])
+    for (let i = 1; i < points.length; i++) {
+      const prev = points[i - 1]
+      const next = points[i]
+      const cx = (prev[0] + next[0]) / 2
+      const cy = (prev[1] + next[1]) / 2 - 28
+      ctx.quadraticCurveTo(cx, cy, next[0], next[1])
+    }
+    ctx.stroke()
+    points.forEach((point, index) => {
+      ctx.fillStyle = index === 0 ? '#f43f5e' : '#38bdf8'
+      ctx.globalAlpha = 0.85
+      ctx.beginPath()
+      ctx.arc(point[0], point[1], index === 0 ? 7 : 5, 0, Math.PI * 2)
+      ctx.fill()
+    })
+    ctx.restore()
+  }
 
   private drawMagicSky(width: number, height: number): void {
     const ctx = this.ctx
@@ -989,10 +1020,7 @@ export class StarField {
     this.nodes = nodes
     this.drawn = []
     if (nodes.length === 0) {
-      ctx.fillStyle = '#94a3b8'
-      ctx.font = '14px sans-serif'
-      ctx.textAlign = 'center'
-      ctx.fillText(EMPTY_SKY_TEXT, width / 2, height / 2)
+      this.drawEmptyJourney(width, height)
       return
     }
 

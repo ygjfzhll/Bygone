@@ -92,15 +92,15 @@ function skipPhotos(): void {
     <p class="welcome-step">{{ step === 'profile' ? '第一步 / 共两步' : '第二步 / 共两步' }}</p>
 
     <template v-if="step === 'profile'">
-      <h2>先让星空认出你</h2>
-      <p class="hint">写三个字就够了，剩下的可以慢慢补。这些内容只存在这台电脑上。</p>
+      <h2>从出生的那一天开始</h2>
+      <p class="hint">写下名字和出生日期，第一颗星就会亮起。照片、地点和后来的经历可以慢慢补。</p>
       <input v-model="form.name" type="text" placeholder="你的名字" @keydown.enter.prevent="saveProfile">
       <div class="welcome-row">
         <input v-model="form.birth_date" type="date" title="出生日期">
         <input v-model="form.birth_place" type="text" placeholder="出生地点（可选）">
       </div>
       <div class="welcome-actions">
-        <button type="button" :disabled="busy" @click="saveProfile">点亮第一颗星</button>
+        <button type="button" :disabled="busy" @click="saveProfile">开始我的轨迹</button>
       </div>
     </template>
 
