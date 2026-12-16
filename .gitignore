@@ -17,3 +17,7 @@ frontend/screenshots/
 frontend/.vite/
 static/dist/
 storage/backups/
+
+bygone.pid
+bygone.log
+
