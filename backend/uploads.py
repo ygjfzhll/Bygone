@@ -59,8 +59,12 @@ def _oss_worker():
         try:
             object_key = upload_file(user_id, path)
         except Exception:
-            object_key = None  # local copy stays authoritative; retry is manual
+            object_key = None
         if object_key:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
             conn = None
             try:
                 conn = get_connection()
@@ -108,6 +112,51 @@ def queue_oss_upload(user_id, path):
             _OSS_WORKER.start()
     _OSS_QUEUE.put((user_id, path))
     return True
+
+
+def publish_upload(user_id, path):
+    """Put the finished file in OSS and remove the local copy.
+
+    A failed cloud upload is a failed upload: the local file and its archive
+    row are removed so a photo never lives only on this machine.
+    """
+    if not oss_configured():
+        _discard(path)
+        _forget_asset(user_id, path)
+        raise ValueError("云存储还没有配置好，图片和视频不会留在本机")
+    from backend.oss_store import upload_file
+    try:
+        object_key = upload_file(user_id, path)
+    except Exception as exc:
+        _discard(path)
+        _forget_asset(user_id, path)
+        raise ValueError("没有传到云端，本机也没有保留") from exc
+    if not object_key:
+        _discard(path)
+        _forget_asset(user_id, path)
+        raise ValueError("没有传到云端，本机也没有保留")
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE assets SET object_key = %s WHERE user_id = %s AND path = %s",
+            (object_key, user_id, path),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    _discard(path)
+    return True
+
+
+def _forget_asset(user_id, path):
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM assets WHERE user_id = %s AND path = %s AND object_key IS NULL", (user_id, path))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def oss_configured():
@@ -479,7 +528,7 @@ def complete_upload(upload_id, user_id):
     # Not queued on a local-first install (the default): see queue_oss_upload.
     # Telling the caller whether a cloud copy happened is what keeps "uploaded"
     # from meaning "we put it on the local disk and hoped".
-    queued_oss = queue_oss_upload(user_id, target)
+    queued_oss = publish_upload(user_id, target)
     return {
         "status": "done",
         "deduped": False,
@@ -599,7 +648,7 @@ def save_small_upload(user_id, filename, chunks, node_key=None):
         conn.commit()
     finally:
         conn.close()
-    queued_oss = queue_oss_upload(user_id, target)
+    queued_oss = publish_upload(user_id, target)
     return {
         "status": "done",
         "deduped": False,
