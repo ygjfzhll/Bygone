@@ -3,196 +3,193 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Bygone 管理端</title>
+  <title>Bygone 管理后台</title>
   <style>
     :root { color-scheme: dark; }
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
-    body {
-      margin: 0;
-      min-height: 100vh;
-      font-family: "Segoe UI", sans-serif;
-      background:
-        radial-gradient(900px 420px at 10% -10%, rgba(88, 70, 150, 0.28), transparent 60%),
-        #070b16;
-      color: #f8fafc;
-    }
-    main { width: min(980px, calc(100% - 48px)); margin: 0 auto; padding: 36px 0 72px; }
-    a { color: #fde68a; text-decoration: none; }
-    h1 { margin: 8px 0 6px; font-weight: 560; letter-spacing: 0.04em; }
-    h2 { margin: 0 0 14px; font-size: 18px; font-weight: 500; }
+    body { margin: 0; min-height: 100vh; font-family: "Segoe UI", sans-serif; background: #0b1020; color: #f8fafc; }
+    button, input, select { font: inherit; }
+    .login { min-height: 100vh; display: grid; place-items: center; }
+    .login form { width: min(360px, calc(100vw - 32px)); display: grid; gap: 12px; padding: 28px; border-radius: 18px; background: #12182b; }
+    .shell { min-height: 100vh; display: grid; grid-template-columns: 220px 1fr; }
+    aside { background: #101628; border-right: 1px solid rgba(148,163,184,.16); padding: 24px 14px; }
+    aside strong { display: block; margin: 0 12px 22px; letter-spacing: .08em; }
+    nav { display: grid; gap: 6px; }
+    nav button { text-align: left; background: transparent; color: #cbd5e1; border: 0; border-radius: 10px; padding: 11px 12px; cursor: pointer; }
+    nav button.active { background: #1d2742; color: #fde68a; }
+    main { padding: 28px 32px 48px; }
+    h1 { margin: 0 0 6px; font-size: 24px; font-weight: 560; }
     .muted { color: #94a3b8; }
-    .card {
-      margin-top: 22px;
-      padding: 22px;
-      border: 1px solid rgba(226, 232, 240, 0.12);
-      border-radius: 18px;
-      background: rgba(15, 23, 42, 0.72);
-    }
-    form, .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-    input {
-      height: 40px;
-      min-width: 180px;
-      background: #0b1220;
-      color: inherit;
-      border: 1px solid #334155;
-      border-radius: 10px;
-      padding: 0 12px;
-    }
-    button {
-      height: 40px;
-      background: transparent;
-      color: #fde68a;
-      border: 1px solid rgba(253, 230, 138, 0.35);
-      border-radius: 10px;
-      padding: 0 14px;
-      cursor: pointer;
-    }
-    button.danger { color: #fda4af; border-color: rgba(253, 164, 175, 0.35); }
-    .item {
-      display: grid;
-      grid-template-columns: 1fr auto;
-      gap: 16px;
-      align-items: center;
-      padding: 14px 0;
-      border-top: 1px solid rgba(148, 163, 184, 0.16);
-    }
-    .name { font-size: 16px; }
-    #gate { max-width: 420px; display: grid; }
-    #gate input, #gate button { width: 100%; }
+    .toolbar, .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    input, select { height: 38px; background: #0b1220; color: inherit; border: 1px solid #334155; border-radius: 9px; padding: 0 10px; }
+    button.action { height: 38px; background: transparent; color: #fde68a; border: 1px solid rgba(253,230,138,.35); border-radius: 9px; padding: 0 12px; cursor: pointer; }
+    button.danger { color: #fda4af; border-color: rgba(253,164,175,.4); }
+    table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+    th, td { text-align: left; padding: 12px 8px; border-bottom: 1px solid rgba(148,163,184,.16); }
+    th { color: #94a3b8; font-weight: 500; }
+    .grid { display: grid; grid-template-columns: 160px 1fr; gap: 12px; max-width: 680px; align-items: center; }
+    @media (max-width: 800px) { .shell { grid-template-columns: 1fr; } aside { border-right: 0; border-bottom: 1px solid rgba(148,163,184,.16); } }
   </style>
 </head>
 <body>
-  <main>
-    <p><a href="/">返回星空</a></p>
-    <h1>管理端</h1>
-    <p class="muted">这里只管理账号和邀请码，不打开任何人的照片或人生记录。</p>
+  <div id="login" class="login">
     <form id="gate">
+      <h1>管理后台</h1>
+      <p class="muted">只管理账号、模型和系统，不打开任何人的人生记录。</p>
       <input id="username" placeholder="管理员用户名" autocomplete="username">
       <input id="password" type="password" placeholder="密码" autocomplete="current-password">
-      <button type="submit">进入</button>
+      <button class="action" type="submit">进入</button>
       <div id="gateStatus" class="muted"></div>
     </form>
-    <div id="app" hidden>
-      <section class="card">
-        <h2>用户</h2>
-        <form id="newUser">
+  </div>
+  <div id="shell" class="shell" hidden>
+    <aside>
+      <strong>BYGONE</strong>
+      <nav>
+        <button type="button" data-panel="users" class="active">用户模块</button>
+        <button type="button" data-panel="model">模型模块</button>
+        <button type="button" data-panel="system">系统模块</button>
+      </nav>
+    </aside>
+    <main>
+      <section id="users">
+        <h1>用户模块</h1>
+        <p class="muted">管理注册用户和邀请码。</p>
+        <form id="newUser" class="toolbar">
           <input id="newName" placeholder="新用户名">
           <input id="newPassword" type="password" placeholder="密码">
-          <button type="submit">新建</button>
+          <button class="action" type="submit">新建用户</button>
         </form>
         <div id="userStatus" class="muted"></div>
-        <div id="users"></div>
-      </section>
-      <section class="card">
+        <table><thead><tr><th>用户</th><th>角色</th><th>操作</th></tr></thead><tbody id="userRows"></tbody></table>
         <h2>邀请码</h2>
-        <form id="newInvite">
-          <input id="inviteCount" type="number" min="1" value="1" title="数量">
-          <button type="submit">生成</button>
+        <form id="newInvite" class="toolbar">
+          <input id="inviteCount" type="number" min="1" value="1">
+          <button class="action" type="submit">生成</button>
         </form>
         <div id="inviteStatus" class="muted"></div>
         <div id="invites"></div>
       </section>
-    </div>
-  </main>
+      <section id="model" hidden>
+        <h1>模型模块</h1>
+        <p class="muted">只有管理员能看到和修改这些设置。</p>
+        <form id="aiForm" class="grid">
+          <label>服务</label><select id="aiProvider"><option value="deepseek">DeepSeek</option><option value="openai">OpenAI</option></select>
+          <label>地址</label><input id="aiBase">
+          <label>模型</label><input id="aiModel">
+          <label>密钥</label><input id="aiKey" type="password" placeholder="留空表示不修改">
+          <label>超时（秒）</label><input id="aiTimeout" type="number" min="5">
+          <label></label><button class="action" type="submit">保存模型</button>
+        </form>
+        <div id="aiStatus" class="muted"></div>
+      </section>
+      <section id="system" hidden>
+        <h1>系统模块</h1>
+        <p class="muted">注册方式和容量限制。密钥不会在这里显示。</p>
+        <form id="systemForm" class="grid">
+          <label>开放注册</label><select id="openRegister"><option value="true">允许自行注册</option><option value="false">需要邀请码</option></select>
+          <label>存储上限 MB</label><input id="storageQuota" type="number" min="1">
+          <label>单文件上限 MB</label><input id="maxUpload" type="number" min="1">
+          <label>每日智能整理次数</label><input id="aiQuota" type="number" min="0">
+          <label></label><button class="action" type="submit">保存系统设置</button>
+        </form>
+        <div id="systemStatus" class="muted"></div>
+      </section>
+    </main>
+  </div>
   <script>
-    const gate = document.getElementById('gate');
-    const app = document.getElementById('app');
+    const login = document.getElementById('login');
+    const shell = document.getElementById('shell');
     async function call(url, options) {
       const response = await fetch(url, options);
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.detail || '没有完成');
       return data;
     }
-    function escapeText(value) {
-      return String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
-    }
+    function esc(value) { return String(value ?? '').replace(/[&<>"']/g, (ch) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+    document.querySelectorAll('nav button').forEach((button) => button.addEventListener('click', () => {
+      document.querySelectorAll('nav button').forEach((item) => item.classList.remove('active'));
+      button.classList.add('active');
+      ['users','model','system'].forEach((id) => document.getElementById(id).hidden = id !== button.dataset.panel);
+    }));
     async function loadUsers() {
       const users = await call('/api/users');
-      document.getElementById('users').innerHTML = users.map((user) => {
-        const role = (user.roles || []).includes('admin') ? '管理员' : '普通用户';
-        const next = role === '管理员' ? 'member' : 'admin';
-        return '<div class="item"><div><strong>' + escapeText(user.username) + '</strong><div class="muted">' + role + '</div></div><div class="row"><button data-role="' + user.id + '" data-next="' + next + '">改角色</button><button data-reset="' + user.id + '">重设密码</button><button data-delete="' + user.id + '">删除</button></div></div>';
+      document.getElementById('userRows').innerHTML = users.map((user) => {
+        const admin = (user.roles || []).includes('admin');
+        return '<tr><td>' + esc(user.username) + '</td><td>' + (admin ? '管理员' : '普通用户') + '</td><td class="row"><button class="action" data-role="' + user.id + '" data-next="' + (admin ? 'member' : 'admin') + '">改角色</button><button class="action" data-reset="' + user.id + '">重设密码</button><button class="action danger" data-delete="' + user.id + '">删除</button></td></tr>';
       }).join('');
     }
     async function loadInvites() {
       const data = await call('/api/invites');
-      document.getElementById('invites').innerHTML = (data.invites || []).map((row) => '<div class="item"><div><strong>' + escapeText(row.code) + '</strong><div class="muted">' + (row.active ? '可用' : '已停用') + '</div></div>' + (row.active ? '<button data-revoke="' + row.id + '">作废</button>' : '') + '</div>').join('');
+      document.getElementById('invites').innerHTML = (data.invites || []).map((row) => '<div class="row"><span>' + esc(row.code) + '</span><span class="muted">' + (row.active ? '可用' : '已停用') + '</span>' + (row.active ? '<button class="action" data-revoke="' + row.id + '">作废</button>' : '') + '</div>').join('');
+    }
+    async function loadModel() {
+      const data = await call('/api/ai/config');
+      aiProvider.value = data.provider || 'deepseek';
+      aiBase.value = data.base_url || '';
+      aiModel.value = data.model || '';
+      aiTimeout.value = data.timeout || 30;
+    }
+    async function loadSystem() {
+      const data = await call('/api/config');
+      const limits = data.limits || {};
+      openRegister.value = String(limits.require_invite === false);
+      storageQuota.value = limits.storage_quota_mb || 2048;
+      maxUpload.value = limits.max_upload_mb || 512;
+      aiQuota.value = limits.ai_daily_quota || 20;
     }
     async function enter() {
       const me = await call('/api/me');
-      if (!me || !me.is_admin) {
-        gate.hidden = false;
-        app.hidden = true;
-        document.getElementById('gateStatus').textContent = me ? '这个账号不是管理员' : '';
-        return;
-      }
-      gate.hidden = true;
-      app.hidden = false;
-      await loadUsers();
-      await loadInvites();
+      if (!me || !me.is_admin) { login.hidden = false; shell.hidden = true; return; }
+      login.hidden = true; shell.hidden = false;
+      await loadUsers(); await loadInvites(); await loadModel(); await loadSystem();
     }
-    gate.addEventListener('submit', async (event) => {
+    document.getElementById('gate').addEventListener('submit', async (event) => {
       event.preventDefault();
       try {
-        await call('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: username.value.trim(), password: password.value }) });
+        await call('/api/login', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username: username.value.trim(), password: password.value }) });
         await enter();
-      } catch (error) {
-        document.getElementById('gateStatus').textContent = error.message;
-      }
+      } catch (error) { gateStatus.textContent = error.message; }
     });
     document.getElementById('newUser').addEventListener('submit', async (event) => {
       event.preventDefault();
-      try {
-        await call('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: newName.value.trim(), password: newPassword.value }) });
-        newName.value = '';
-        newPassword.value = '';
-        document.getElementById('userStatus').textContent = '已新建。';
-        await loadUsers();
-      } catch (error) {
-        document.getElementById('userStatus').textContent = error.message;
-      }
+      try { await call('/api/users', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username: newName.value.trim(), password: newPassword.value }) }); userStatus.textContent = '已新建。'; await loadUsers(); }
+      catch (error) { userStatus.textContent = error.message; }
     });
-    document.getElementById('users').addEventListener('click', async (event) => {
-      const role = event.target.closest('[data-role]');
-      const reset = event.target.closest('[data-reset]');
-      const remove = event.target.closest('[data-delete]');
+    document.getElementById('userRows').addEventListener('click', async (event) => {
+      const role = event.target.closest('[data-role]'), reset = event.target.closest('[data-reset]'), remove = event.target.closest('[data-delete]');
       try {
-        if (role) await call('/api/users/' + role.dataset.role + '/role', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: role.dataset.next }) });
-        if (reset) {
-          const password = prompt('输入新密码，至少 6 位');
-          if (!password) return;
-          await call('/api/users/' + reset.dataset.reset + '/password', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) });
-        }
-        if (remove) {
-          if (!confirm('删除这个用户及其记录？照片原文件不会删除。')) return;
-          await call('/api/users/' + remove.dataset.delete, { method: 'DELETE' });
-        }
-        document.getElementById('userStatus').textContent = '已更新。';
-        await loadUsers();
-      } catch (error) {
-        document.getElementById('userStatus').textContent = error.message;
-      }
+        if (role) await call('/api/users/' + role.dataset.role + '/role', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ role: role.dataset.next }) });
+        if (reset) { const password = prompt('输入新密码，至少 6 位'); if (!password) return; await call('/api/users/' + reset.dataset.reset + '/password', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ password }) }); }
+        if (remove) { if (!confirm('删除这个用户及其记录？')) return; await call('/api/users/' + remove.dataset.delete, { method:'DELETE' }); }
+        userStatus.textContent = '已更新。'; await loadUsers();
+      } catch (error) { userStatus.textContent = error.message; }
     });
     document.getElementById('newInvite').addEventListener('submit', async (event) => {
       event.preventDefault();
-      try {
-        const data = await call('/api/invites', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ count: Number(inviteCount.value || 1), uses: 1, days: 30 }) });
-        document.getElementById('inviteStatus').textContent = '已生成：' + (data.invites || []).map((row) => row.code).join('、');
-        await loadInvites();
-      } catch (error) {
-        document.getElementById('inviteStatus').textContent = error.message;
-      }
+      try { const data = await call('/api/invites', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ count: Number(inviteCount.value || 1), uses: 1, days: 30 }) }); inviteStatus.textContent = '已生成：' + (data.invites || []).map((row) => row.code).join('、'); await loadInvites(); }
+      catch (error) { inviteStatus.textContent = error.message; }
     });
     document.getElementById('invites').addEventListener('click', async (event) => {
-      const button = event.target.closest('[data-revoke]');
-      if (!button) return;
+      const button = event.target.closest('[data-revoke]'); if (!button) return;
+      try { await call('/api/invites/' + button.dataset.revoke, { method:'DELETE' }); await loadInvites(); } catch (error) { inviteStatus.textContent = error.message; }
+    });
+    document.getElementById('aiForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const body = { provider: aiProvider.value, base_url: aiBase.value.trim(), model: aiModel.value.trim(), timeout: Number(aiTimeout.value) };
+      if (aiKey.value.trim()) body.api_key = aiKey.value.trim();
+      try { await call('/api/ai/config', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) }); aiStatus.textContent = '模型已保存。'; aiKey.value = ''; }
+      catch (error) { aiStatus.textContent = error.message; }
+    });
+    document.getElementById('systemForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
       try {
-        await call('/api/invites/' + button.dataset.revoke, { method: 'DELETE' });
-        await loadInvites();
-      } catch (error) {
-        document.getElementById('inviteStatus').textContent = error.message;
-      }
+        const current = await call('/api/config');
+        const limits = Object.assign({}, current.limits || {}, { require_invite: openRegister.value !== 'true', storage_quota_mb: Number(storageQuota.value), max_upload_mb: Number(maxUpload.value), ai_daily_quota: Number(aiQuota.value) });
+        await call('/api/config', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ key: 'limits', value: limits }) });
+        systemStatus.textContent = '系统设置已保存。';
+      } catch (error) { systemStatus.textContent = error.message; }
     });
     enter().catch(() => {});
   </script>
