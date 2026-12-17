@@ -131,11 +131,12 @@
     }
     async function loadModel() {
       const data = await call('/api/ai/config');
-      aiProvider.value = data.provider || 'deepseek';
-      aiBase.value = data.base_url || '';
-      aiModel.value = data.model || '';
-      aiTimeout.value = data.timeout || 30;
-      if (!["deepseek", "openai"].includes(aiProvider.value)) aiProvider.value = "custom";
+      const provider = document.getElementById('aiProvider');
+      const known = ["deepseek", "openai"];
+      provider.value = known.includes(data.provider) ? data.provider : "custom";
+      document.getElementById('aiBase').value = data.base_url || '';
+      document.getElementById('aiModel').value = data.model || '';
+      document.getElementById('aiTimeout').value = data.timeout || 30;
     }
     async function loadSystem() {
       const data = await call('/api/config');
@@ -149,7 +150,10 @@
       const me = await call('/api/me');
       if (!me || !me.is_admin) { login.hidden = false; shell.hidden = true; return; }
       login.hidden = true; shell.hidden = false;
-      await loadOverview(); await loadUsers(); await loadInvites(); await loadModel(); await loadSystem();
+      const tasks = [loadOverview, loadUsers, loadModel, loadSystem];
+      for (const task of tasks) {
+        try { await task(); } catch (error) { console.error(error); }
+      }
     }
     document.getElementById('gate').addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -184,9 +188,9 @@
     });
     document.getElementById('aiForm').addEventListener('submit', async (event) => {
       event.preventDefault();
-      const body = { provider: aiProvider.value, base_url: aiBase.value.trim(), model: aiModel.value.trim(), timeout: Number(aiTimeout.value) };
-      if (aiKey.value.trim()) body.api_key = aiKey.value.trim();
-      try { await call('/api/ai/config', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) }); aiStatus.textContent = '模型已保存。'; aiKey.value = ''; }
+      const body = { provider: document.getElementById('aiProvider').value, base_url: document.getElementById('aiBase').value.trim(), model: document.getElementById('aiModel').value.trim(), timeout: Number(document.getElementById('aiTimeout').value) };
+      if (document.getElementById('aiKey').value.trim()) body.api_key = document.getElementById('aiKey').value.trim();
+      try { await call('/api/ai/config', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) }); aiStatus.textContent = '模型已保存。'; document.getElementById('aiKey').value = ''; }
       catch (error) { aiStatus.textContent = error.message;
         return; }
     });
