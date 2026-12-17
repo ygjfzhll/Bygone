@@ -21,7 +21,8 @@ ENV_KEY_SECRET = "BYGONE_OSS_ACCESS_KEY_SECRET"
 
 
 def storage_settings():
-    storage = get_config("storage", {}) or {}
+    from backend.settings_store import seed_setting
+    storage = seed_setting("storage") or {}
     if not isinstance(storage, dict):
         storage = {}
     storage = dict(storage)

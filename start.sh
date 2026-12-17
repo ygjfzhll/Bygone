@@ -12,7 +12,7 @@ if [[ -f bygone.pid ]] && kill -0 "$(cat bygone.pid)" 2>/dev/null; then
   exit 0
 fi
 
-nohup python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload > bygone.log 2>&1 &
+nohup python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-exclude config > bygone.log 2>&1 &
 echo $! > bygone.pid
 echo "已启动：http://127.0.0.1:8000"
 echo "日志：bygone.log"

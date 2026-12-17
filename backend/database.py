@@ -402,6 +402,13 @@ def init_db():
 
     # AI budget ledger (backend/quota.py). Persistent on purpose: an in-memory
     # counter would hand the daily budget back on every restart.
+    create_table_if_missing(cursor, "app_settings", """
+        CREATE TABLE app_settings (
+            name TEXT PRIMARY KEY,
+            value JSONB NOT NULL
+        )
+        """
+    )
     create_table_if_missing(cursor, "ai_usage", """
         CREATE TABLE ai_usage (
             user_id INTEGER NOT NULL,

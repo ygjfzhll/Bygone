@@ -28,6 +28,7 @@ from backend.archive import (
     update_event, update_milestone, update_person,
 )
 from backend.config_store import add_config, delete_config, get_config, load_config, set_config
+from backend.settings_store import load_setting, save_setting
 from backend.accounts import bind_request_user, clear_session_cookie, ensure_admin, login_user, logout_user, create_user, delete_user, active_user_count, list_users, register_user, require_admin, require_permission, require_user_id, reset_user_password, set_session_cookie, set_user_role, OPEN_PATHS, COOKIE
 from backend import invites as invite_gate
 from backend import ratelimit
@@ -1055,14 +1056,14 @@ def api_ai_config():
 def api_save_ai_config(req: AiConfigWrite):
     """Merge one AI settings change into config.json. An empty key means "keep it"."""
     require_permission("config.manage")
-    current = get_config("ai", {}) or {}
+    current = load_setting("ai") or get_config("ai", {}) or {}
     if not isinstance(current, dict):
         current = {}
     try:
         merged = merge_ai_config(current, req.model_dump())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    set_config("ai", merged)
+    save_setting("ai", merged)
     return ai_config_payload()
 
 

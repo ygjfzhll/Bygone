@@ -181,6 +181,11 @@ CREATE TABLE IF NOT EXISTS upload_sessions (
     finished_at TIMESTAMPTZ
 );
 
+CREATE TABLE IF NOT EXISTS app_settings (
+    name TEXT PRIMARY KEY,
+    value JSONB NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS ai_usage (
     user_id INTEGER NOT NULL,
     day TEXT NOT NULL,

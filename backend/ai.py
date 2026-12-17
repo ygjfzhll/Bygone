@@ -306,7 +306,8 @@ PROVIDERS = {
 
 
 def ai_settings():
-    config = get_config("ai", {}) or {}
+    from backend.settings_store import seed_setting
+    config = seed_setting("ai") or {}
     if not isinstance(config, dict):
         config = {}
     provider = str(config.get("provider") or "deepseek").strip().lower()
