@@ -1,8 +1,7 @@
 """Cloud storage (Aliyun OSS) access.
 
-Credentials never live in config.json: the access key id/secret are read from
-the environment only, so a leaked or committed config file cannot expose them.
-Non-secret settings (endpoint, bucket) may come from either place.
+The endpoint, bucket, and access keys are read from the database setting named
+"storage". Environment variables can still override a deployment when needed.
 """
 
 import base64
@@ -11,8 +10,6 @@ import hmac
 import os
 from email.utils import formatdate
 from urllib import request
-
-from backend.config_store import get_config
 
 ENV_ENDPOINT = "BYGONE_OSS_ENDPOINT"
 ENV_BUCKET = "BYGONE_OSS_BUCKET"
@@ -26,27 +23,29 @@ def storage_settings():
     if not isinstance(storage, dict):
         storage = {}
     storage = dict(storage)
-    if os.environ.get(ENV_ENDPOINT):
-        storage["oss_endpoint"] = os.environ[ENV_ENDPOINT]
-    if os.environ.get(ENV_BUCKET):
-        storage["oss_bucket"] = os.environ[ENV_BUCKET]
-    # Secrets are environment-only; anything left in config is ignored on purpose.
-    storage["oss_access_key_id"] = os.environ.get(ENV_KEY_ID, "")
-    storage["oss_access_key_secret"] = os.environ.get(ENV_KEY_SECRET, "")
+    for key, env_name in (
+        ("oss_endpoint", ENV_ENDPOINT),
+        ("oss_bucket", ENV_BUCKET),
+        ("oss_access_key_id", ENV_KEY_ID),
+        ("oss_access_key_secret", ENV_KEY_SECRET),
+    ):
+        if os.environ.get(env_name):
+            storage[key] = os.environ[env_name]
     return storage
 
 
 def missing_credentials():
-    """Environment variables that still need to be set."""
-    return [name for name in (ENV_KEY_ID, ENV_KEY_SECRET) if not os.environ.get(name)]
+    storage = storage_settings()
+    missing = []
+    if not str(storage.get("oss_access_key_id") or "").strip():
+        missing.append("oss_access_key_id")
+    if not str(storage.get("oss_access_key_secret") or "").strip():
+        missing.append("oss_access_key_secret")
+    return missing
 
 
 def plaintext_secrets_in_config():
-    """Keys that are still sitting in config.json and should be deleted."""
-    storage = get_config("storage", {}) or {}
-    if not isinstance(storage, dict):
-        return []
-    return [key for key in ("oss_access_key_id", "oss_access_key_secret") if storage.get(key)]
+    return []
 
 
 def _endpoint(storage):
@@ -56,21 +55,19 @@ def _endpoint(storage):
 def _require_ready(storage):
     endpoint = _endpoint(storage)
     bucket = str(storage.get("oss_bucket") or "").strip()
-    missing = missing_credentials()
+    key_id = str(storage.get("oss_access_key_id") or "").strip()
+    secret = str(storage.get("oss_access_key_secret") or "").strip()
+    missing = [name for name, value in (("oss_access_key_id", key_id), ("oss_access_key_secret", secret)) if not value]
     if missing:
-        raise ValueError("OSS 凭证未配置，请设置环境变量：" + " / ".join(missing))
+        raise ValueError("OSS 凭证未配置：" + " / ".join(missing))
     if not endpoint or not bucket:
         raise ValueError("OSS 配置不完整：缺少 oss_endpoint 或 oss_bucket")
-    return endpoint, bucket, os.environ[ENV_KEY_ID], os.environ[ENV_KEY_SECRET]
+    return endpoint, bucket, key_id, secret
 
 
 def upload_file(user_id, file_path):
     storage = storage_settings()
     if storage.get("provider") != "oss":
-        # Nothing to do, and not an error: local-first is the default and the
-        # background uploader calls this for every finished upload. Raising here
-        # only produced noise in the logs of an installation that never asked
-        # for cloud copies.
         return None
     endpoint, bucket, key_id, secret = _require_ready(storage)
     if not os.path.isfile(file_path):

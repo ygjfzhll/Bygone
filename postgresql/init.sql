@@ -207,6 +207,7 @@ ALTER TABLE life_events ADD COLUMN IF NOT EXISTS user_id INTEGER;
 ALTER TABLE star_positions ADD COLUMN IF NOT EXISTS user_id INTEGER;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_seen TIMESTAMPTZ;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
 
 -- Older databases used path alone as the photo key. The app now stores one
 -- path per user, so the key has to be (user_id, path).

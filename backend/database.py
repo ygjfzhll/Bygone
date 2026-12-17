@@ -287,6 +287,7 @@ def init_db():
         ensure_column(cursor, table, "user_id", "INTEGER")
     ensure_column(cursor, "users", "is_admin", "BOOLEAN NOT NULL DEFAULT FALSE")
     ensure_column(cursor, "sessions", "last_seen", "TIMESTAMPTZ")
+    ensure_column(cursor, "sessions", "expires_at", "TIMESTAMPTZ")
     ensure_column(cursor, "assets", "object_key", "TEXT")
     ensure_column(cursor, "assets", "node_key", "TEXT")
     # Content addressing: identical bytes are stored once, and a corrupted

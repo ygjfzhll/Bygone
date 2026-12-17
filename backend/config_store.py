@@ -5,24 +5,6 @@ CONFIG_PATH = os.path.join("config", "config.json")
 
 DEFAULTS = {
     "database_dsn": "postgresql://bygone:bygone@127.0.0.1:5432/bygone",
-    "storage": {
-        "provider": "local",
-        "oss_endpoint": "",
-        "oss_bucket": "",
-        "oss_access_key_id": "",
-        "oss_access_key_secret": "",
-    },
-    # Off by default: the product promises that memories stay on this machine.
-    # Turning this on sends the typed sentence (never photos or coordinates) to
-    # that endpoint. DeepSeek is pre-filled as the default provider; add
-    # ai.api_key in config.json to switch it on. config.json is gitignored.
-    "ai": {
-        "provider": "deepseek",
-        "base_url": "https://api.deepseek.com/v1",
-        "model": "deepseek-chat",
-        "api_key": "",
-        "timeout": 30,
-    },
     # Caps and gates. The defaults live in backend.limits so there is exactly
     # one list of keys; importing it here is safe because limits.py only
     # reaches back into this module from inside a function.
@@ -31,7 +13,7 @@ DEFAULTS = {
 
 # Sections whose missing keys get filled in from DEFAULTS on every load, so an
 # operator who hand-edits config.json cannot break the app by dropping a key.
-SECTION_KEYS = ("storage", "ai", "limits")
+SECTION_KEYS = ("limits",)
 
 
 def _section_defaults(name):

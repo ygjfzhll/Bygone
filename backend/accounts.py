@@ -102,6 +102,8 @@ def login_user(username, password):
 def logout_user(token):
     if not token:
         return
+    from backend.sessions import forget
+    forget(token)
     _SESSION_CACHE.pop(token, None)
     conn = get_connection()
     cursor = conn.cursor()
@@ -123,20 +125,26 @@ def user_from_token(token):
     cached = _SESSION_CACHE.get(token)
     if cached and now - cached[0] < _SESSION_TTL:
         return cached[1]
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute(
-        """
-        SELECT u.id, u.username, u.is_admin
-        FROM sessions s
-        JOIN users u ON u.id = s.user_id
-        WHERE s.token = %s
-        """,
-        (token,),
-    )
-    user = attach_access(cursor, cursor.fetchone())
-    conn.close()
-    resolved = public_user(user) if user else None
+    from backend.sessions import recall, remember
+    resolved = recall(token)
+    if not resolved:
+        conn = get_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT u.id, u.username, u.is_admin
+            FROM sessions s
+            JOIN users u ON u.id = s.user_id
+            WHERE s.token = %s
+              AND (s.expires_at IS NULL OR s.expires_at > NOW())
+            """,
+            (token,),
+        )
+        user = attach_access(cursor, cursor.fetchone())
+        conn.close()
+        resolved = public_user(user) if user else None
+        if resolved:
+            remember(token, resolved)
     if resolved:
         if len(_SESSION_CACHE) > 500:
             _SESSION_CACHE.clear()
@@ -145,7 +153,7 @@ def user_from_token(token):
 
 
 def set_session_cookie(response: Response, token):
-    response.set_cookie(COOKIE, token, httponly=True, samesite="lax", max_age=60 * 60 * 24 * 30, path="/")
+    response.set_cookie(COOKIE, token, httponly=True, samesite="lax", max_age=60 * 60 * 72, path="/")
 
 
 def clear_session_cookie(response: Response):
@@ -250,7 +258,7 @@ def assign_role(cursor, user_id, role_code):
 
 def _new_session(cursor, user_id):
     token = secrets.token_urlsafe(32)
-    cursor.execute("INSERT INTO sessions (token, user_id, last_seen) VALUES (%s, %s, NOW())", (token, user_id))
+    cursor.execute("INSERT INTO sessions (token, user_id, last_seen, expires_at) VALUES (%s, %s, NOW(), NOW() + INTERVAL '72 hours')", (token, user_id))
     return token
 
 
@@ -387,6 +395,11 @@ def delete_user(user_id):
         if cursor.fetchone()["n"] <= 1:
             conn.close()
             raise ValueError("至少要留下一个管理员")
+    cursor.execute("SELECT token FROM sessions WHERE user_id = %s", (user_id,))
+    from backend.sessions import forget
+    for row in cursor.fetchall():
+        forget(row["token"])
+        _SESSION_CACHE.pop(row["token"], None)
     cursor.execute("DELETE FROM sessions WHERE user_id = %s", (user_id,))
     cursor.execute("DELETE FROM user_roles WHERE user_id = %s", (user_id,))
     cursor.execute("DELETE FROM friendships WHERE requester_id = %s OR addressee_id = %s", (user_id, user_id))

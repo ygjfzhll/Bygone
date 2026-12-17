@@ -491,8 +491,8 @@ def startup_event():
     if storage.get("provider") == "oss":
         absent = missing_credentials()
         if absent:
-            print("[bygone] warning: storage.provider is 'oss' but these are not set: "
-                  + " / ".join(absent) + " — files will stay local only, with no cloud copy")
+            print("[bygone] warning: storage.provider is 'oss' but database settings are missing: "
+                  + " / ".join(absent))
         else:
             print("[bygone] cloud copies on: bucket=%s endpoint=%s"
                   % (storage.get("oss_bucket"), storage.get("oss_endpoint")))

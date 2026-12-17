@@ -103,7 +103,7 @@
     const login = document.getElementById('login');
     const shell = document.getElementById('shell');
     async function call(url, options) {
-      const response = await fetch(url, options);
+      const response = await fetch(url, Object.assign({ credentials: 'same-origin' }, options || {}));
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.detail || '没有完成');
       return data;
@@ -147,7 +147,9 @@
       aiQuota.value = limits.ai_daily_quota || 20;
     }
     async function enter() {
-      const me = await call('/api/me');
+      let me;
+      try { me = await call('/api/me'); }
+      catch (error) { document.getElementById('gateStatus').textContent = error.message; return; }
       if (!me || !me.is_admin) { login.hidden = false; shell.hidden = true; return; }
       login.hidden = true; shell.hidden = false;
       const tasks = [loadOverview, loadUsers, loadModel, loadSystem];
@@ -176,15 +178,6 @@
         if (remove) { if (!confirm('删除这个用户及其记录？')) return; await call('/api/users/' + remove.dataset.delete, { method:'DELETE' }); }
         userStatus.textContent = '已更新。'; await loadUsers();
       } catch (error) { userStatus.textContent = error.message; }
-    });
-    document.getElementById('newInvite').addEventListener('submit', async (event) => {
-      event.preventDefault();
-      try { const data = await call('/api/invites', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ count: Number(inviteCount.value || 1), uses: 1, days: 30 }) }); inviteStatus.textContent = '已生成：' + (data.invites || []).map((row) => row.code).join('、'); await loadInvites(); }
-      catch (error) { inviteStatus.textContent = error.message; }
-    });
-    document.getElementById('invites').addEventListener('click', async (event) => {
-      const button = event.target.closest('[data-revoke]'); if (!button) return;
-      try { await call('/api/invites/' + button.dataset.revoke, { method:'DELETE' }); await loadInvites(); } catch (error) { inviteStatus.textContent = error.message; }
     });
     document.getElementById('saveModel').addEventListener('click', async () => {
       const body = { provider: document.getElementById('aiProvider').value, base_url: document.getElementById('aiBase').value.trim(), model: document.getElementById('aiModel').value.trim(), timeout: Number(document.getElementById('aiTimeout').value) };
