@@ -6,7 +6,6 @@ import { loadAll, state } from '../lib/store'
 import type { AiDraft, AiDraftItem } from '../lib/types'
 import AiSettings from './AiSettings.vue'
 
-const props = defineProps<{ mode?: 'sentence' | 'document' }>()
 const emit = defineEmits<{ close: [] }>()
 
 interface DraftForm {
@@ -23,6 +22,7 @@ interface DraftForm {
 }
 
 const text = ref('')
+const importMode = ref(false)
 const busy = ref(false)
 const status = ref('')
 const ready = ref(false)
@@ -88,9 +88,9 @@ async function generate(): Promise<void> {
   const value = text.value.trim()
   if (!value || busy.value) return
   busy.value = true
-  status.value = props.mode === 'document' ? '正在识别文档…' : '正在整理这句话…'
+  status.value = importMode.value ? '正在识别文档…' : '正在整理这句话…'
   try {
-    const draft = props.mode === 'document' ? await api.aiDocument(value) : await api.aiDraft(value)
+    const draft = importMode.value ? await api.aiDocument(value) : await api.aiDraft(value)
     kind.value = draft.kind
     items.value = (draft.items || []).map(toForm)
     notes.value = draft.notes || []
@@ -170,7 +170,8 @@ async function save(): Promise<void> {
         <div class="ai-dialog-head">
           <div>
             <strong>智能轨迹生成</strong>
-            <span class="ai-dialog-sub">写一句话，剩下的交给它</span>
+            <span class="ai-dialog-sub">写一句话，或导入一份文档</span>
+            <button type="button" class="ai-link" @click="importMode = !importMode">{{ importMode ? '改成一句话' : '导入文档生成轨迹' }}</button>
           </div>
           <div class="ai-head-tools">
             <button v-if="canEditSettings" type="button" class="ai-link" @click="settingsOpen = true">模型设置</button>
@@ -179,11 +180,11 @@ async function save(): Promise<void> {
         </div>
 
         <label class="ai-field">
-          <span>那天发生了什么</span>
-          <textarea v-model="text" rows="3" placeholder="比如「2010 年到 2014 年在南京读大学」"></textarea>
+          <span>{{ importMode ? "把文档内容粘贴到这里" : "那天发生了什么" }}</span>
+          <textarea v-model="text" rows="3" :placeholder="importMode ? '按时间粘贴简历或文档内容' : '比如「2010 年到 2014 年在南京读大学」'"></textarea>
         </label>
         <button type="button" class="ai-primary ai-generate" :disabled="busy || !text.trim()" @click="generate">
-          {{ busy ? '正在整理…' : '生成草稿' }}
+          {{ busy ? '正在整理…' : (importMode ? '识别文档' : '生成草稿') }}
         </button>
         <p v-if="status" class="ai-status">{{ status }}</p>
 

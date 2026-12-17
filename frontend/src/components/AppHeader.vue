@@ -13,7 +13,6 @@ const searched = ref(false)
 const searching = ref(false)
 const resultsOpen = ref(false)
 const aiOpen = ref(false)
-const documentOpen = ref(false)
 
 const isShare = computed(() => state.mode === 'share')
 const isGuest = computed(() => state.mode === 'guest')
@@ -126,7 +125,6 @@ onBeforeUnmount(() => {
         class="edit-toggle ai-entry"
         @click="aiOpen = true"
       >智能轨迹生成</button>
-      <button v-if="!isShare" type="button" class="edit-toggle" @click="documentOpen = true">导入文档</button>
       <!-- The corner shows nothing identifying: no name, no birth details. -->
       <div class="user-chip">
         <span class="user-mark">我</span>
@@ -146,7 +144,6 @@ onBeforeUnmount(() => {
       >{{ bus.editorOpen ? '收起' : '编辑' }}</button>
       <EditorDrawer v-if="bus.editorOpen && !isShare" :is-admin="isAdmin" />
       <AiDraftDialog v-if="aiOpen" @close="aiOpen = false" />
-    <AiDraftDialog v-if="documentOpen" mode="document" @close="documentOpen = false" />
     </div>
   </header>
 </template>
