@@ -240,11 +240,12 @@ async function save(): Promise<void> {
         <button type="button" class="ai-primary ai-generate" :disabled="busy || !text.trim()" @click="generate">
           {{ busy ? '正在整理…' : '生成草稿' }}
         </button>
-        <div v-if="uploadOpen" class="sheet-backdrop" @click.self="uploadOpen = false">
+        <div v-if="busy" class="bagua-modal" aria-label="正在分析"><svg viewBox="0 0 220 220"><g class="bagua-slow"><circle cx="110" cy="110" r="78" fill="#e2e8f0"></circle><path d="M110 32a78 78 0 0 1 0 156 39 39 0 0 1 0-78 39 39 0 0 0 0-78z" fill="#0f172a"></path><circle cx="110" cy="71" r="10" fill="#0f172a"></circle><circle cx="110" cy="149" r="10" fill="#e2e8f0"></circle></g></svg></div>
+<div v-if="uploadOpen" class="sheet-backdrop" @click.self="uploadOpen = false">
           <section class="ai-dialog upload-dialog">
             <div class="ai-dialog-head"><strong>导入文档生成轨迹</strong><button type="button" class="ai-close" @click="uploadOpen = false">×</button></div>
             <label class="ai-field"><span>选择文档</span><input type="file" accept=".txt,.md,.pdf,.docx" @change="onFile"></label>
-            <div v-if="busy" class="bagua-modal" aria-label="正在分析">
+            <div v-if="false" class="bagua-modal">
               <svg viewBox="0 0 220 220">
                 <circle cx="110" cy="110" r="96" fill="none" stroke="rgba(148,163,184,.25)" stroke-width="8"></circle>
                 <circle class="bagua-progress" cx="110" cy="110" r="96" fill="none" stroke="#7dd3fc" stroke-width="8" stroke-linecap="round"></circle>
