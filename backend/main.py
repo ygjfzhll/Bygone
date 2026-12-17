@@ -15,8 +15,9 @@ from typing import Any, List, Optional
 from backend.database import init_db, get_connection
 from backend.scanner import scan_directory, SUPPORTED_IMAGE_EXTS, SUPPORTED_VIDEO_EXTS
 from backend.thumbs import ensure_thumb, nearest_width
-from backend.ai import PROVIDERS, ai_ready, ai_settings, draft_event, merge_ai_config, parse_temperature, probe_connection
+from backend.ai import PROVIDERS, ai_config, ai_ready, ai_settings, draft_event, merge_model, model_by_id, parse_temperature, probe_connection, public_models, save_models
 from backend.scan_jobs import scan_jobs
+from backend.admin_ops import cancel_public_share, force_logout, list_actions, model_usage, online_sessions, public_shares, storage_report
 from backend.oss_store import missing_credentials, open_stored_file, storage_settings, upload_file, plaintext_secrets_in_config
 from backend.shares import create_share, delete_share, list_shares, read_share
 from backend.friends import accept_friend, list_friendships, request_friend
@@ -29,7 +30,7 @@ from backend.archive import (
 )
 from backend.config_store import add_config, delete_config, get_config, load_config, set_config
 from backend.settings_store import load_setting, save_setting
-from backend.accounts import bind_request_user, clear_session_cookie, ensure_admin, login_user, logout_user, create_user, delete_user, active_user_count, list_users, register_user, require_admin, require_permission, require_user_id, reset_user_password, set_session_cookie, set_user_role, OPEN_PATHS, COOKIE
+from backend.accounts import bind_request_user, clear_session_cookie, ensure_admin, login_user, logout_user, create_user, delete_user, active_user_count, list_users, register_user, require_admin, require_permission, require_user_id, reset_user_password, set_session_cookie, set_user_disabled, set_user_role, OPEN_PATHS, COOKIE
 from backend import invites as invite_gate
 from backend import ratelimit
 from backend import uploads as upload_flow
@@ -371,7 +372,34 @@ class PasswordResetRequest(BaseModel):
 
 @app.get("/api/admin/overview")
 def api_admin_overview():
-    return {"active_users": active_user_count()}
+    return {"active_users": active_user_count(), "online": online_sessions(), "storage": storage_report(), "models": model_usage()}
+
+@app.delete("/api/admin/sessions/{user_id}")
+def api_force_logout(user_id: int):
+    return {"removed": force_logout(user_id)}
+
+@app.get("/api/admin/shares")
+def api_public_shares():
+    return {"shares": public_shares()}
+
+@app.delete("/api/admin/shares/{share_id}")
+def api_cancel_public_share(share_id: int):
+    if not cancel_public_share(share_id):
+        raise HTTPException(status_code=404, detail="公开分享不存在")
+    return {"status": "success"}
+
+@app.get("/api/admin/actions")
+def api_admin_actions():
+    return {"actions": list_actions()}
+
+@app.put("/api/users/{user_id}/disabled")
+def api_disable_user(user_id: int, req: RoleRequest):
+    try:
+        if not set_user_disabled(user_id, req.role == "disabled"):
+            raise HTTPException(status_code=404, detail="用户不存在")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"status": "success"}
 
 @app.get("/api/users")
 def api_list_users():
@@ -1043,6 +1071,89 @@ def ai_config_payload():
         "ready": ai_ready(),
         "presets": PROVIDERS,
     }
+
+
+class AiModelWrite(BaseModel):
+    name: str | None = None
+    role: str | None = None
+    provider: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+    timeout: float | None = None
+    enabled: bool | None = None
+
+
+def _stored_models():
+    return ai_config()["models"]
+
+
+@app.get("/api/ai/models")
+def api_ai_models():
+    require_permission("config.manage")
+    return {"models": public_models()}
+
+
+@app.post("/api/ai/models")
+def api_add_ai_model(req: AiModelWrite):
+    require_permission("config.manage")
+    try:
+        created = merge_model({"role": "primary", "provider": "custom", "timeout": 30}, req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not created.get("base_url") or not created.get("model"):
+        raise HTTPException(status_code=400, detail="先填写地址和模型名")
+    models = _stored_models()
+    models.append(created)
+    save_models(models)
+    return {"models": public_models()}
+
+
+@app.put("/api/ai/models/{model_id}")
+def api_update_ai_model(model_id: str, req: AiModelWrite):
+    require_permission("config.manage")
+    current = model_by_id(model_id)
+    if not current:
+        raise HTTPException(status_code=404, detail="模型不存在")
+    try:
+        updated = merge_model(current, req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    models = [updated if item["id"] == model_id else item for item in _stored_models()]
+    save_models(models)
+    return {"models": public_models()}
+
+
+@app.delete("/api/ai/models/{model_id}")
+def api_delete_ai_model(model_id: str):
+    require_permission("config.manage")
+    models = [item for item in _stored_models() if item["id"] != model_id]
+    if len(models) == len(_stored_models()):
+        raise HTTPException(status_code=404, detail="模型不存在")
+    save_models(models)
+    return {"models": public_models()}
+
+
+@app.post("/api/ai/models/{model_id}/test")
+def api_test_ai_model(model_id: str, req: AiModelWrite | None = None):
+    require_permission("config.manage")
+    current = model_by_id(model_id)
+    if not current:
+        raise HTTPException(status_code=404, detail="模型不存在")
+    settings = dict(current)
+    if req is not None:
+        try:
+            settings = merge_model(current, req.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    if not settings.get("base_url") or not settings.get("model"):
+        raise HTTPException(status_code=400, detail="先填写地址和模型名")
+    if not settings.get("api_key"):
+        raise HTTPException(status_code=400, detail="先填写密钥")
+    try:
+        return probe_connection(settings)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 @app.get("/api/ai/config")

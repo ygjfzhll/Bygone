@@ -13,6 +13,7 @@ fields, the user edits and confirms, so no memory is fabricated silently.
 """
 
 import json
+import secrets
 import os
 import re
 import time
@@ -305,21 +306,76 @@ PROVIDERS = {
 }
 
 
-def ai_settings():
-    from backend.settings_store import seed_setting
-    config = seed_setting("ai") or {}
-    if not isinstance(config, dict):
-        config = {}
-    provider = str(config.get("provider") or "deepseek").strip().lower()
+def _one_model(item, fallback=None):
+    item = dict(item or {})
+    fallback = fallback or {}
+    provider = str(item.get("provider") or fallback.get("provider") or "custom").strip().lower()
     preset = PROVIDERS.get(provider, {})
+    role = str(item.get("role") or "primary").strip().lower()
+    if role not in ("primary", "secondary"):
+        role = "primary"
     return {
+        "id": str(item.get("id") or secrets.token_hex(8)),
+        "name": str(item.get("name") or item.get("model") or "未命名模型").strip(),
+        "role": role,
         "provider": provider,
-        "base_url": str(config.get("base_url") or preset.get("base_url") or "").strip().rstrip("/"),
-        "model": str(config.get("model") or preset.get("model") or "").strip(),
-        "api_key": str(config.get("api_key") or "").strip(),
-        "timeout": float(config.get("timeout") or 30),
-        "temperature": parse_temperature(config.get("temperature")),
+        "base_url": str(item.get("base_url") or preset.get("base_url") or "").strip().rstrip("/"),
+        "model": str(item.get("model") or preset.get("model") or "").strip(),
+        "api_key": str(item.get("api_key") or "").strip(),
+        "timeout": float(item.get("timeout") or fallback.get("timeout") or 30),
+        "temperature": parse_temperature(item.get("temperature", fallback.get("temperature"))),
+        "enabled": item.get("enabled", True) is not False,
     }
+
+
+def normalize_ai_config(config):
+    """Accept the old single-model setting and the new model list."""
+    config = dict(config or {})
+    raw_models = config.get("models")
+    if isinstance(raw_models, list) and raw_models:
+        models = [_one_model(item, config) for item in raw_models]
+    else:
+        models = [_one_model(config)] if config.get("model") or config.get("base_url") else []
+    return {"models": models}
+
+
+def ai_config():
+    from backend.settings_store import save_setting, seed_setting
+    raw = seed_setting("ai") or {}
+    normalized = normalize_ai_config(raw)
+    if not isinstance(raw.get("models"), list):
+        save_setting("ai", normalized)
+    return normalized
+
+
+def save_models(models):
+    from backend.settings_store import save_setting
+    save_setting("ai", {"models": [_one_model(item) for item in models]})
+
+
+def model_by_id(model_id):
+    for item in ai_config()["models"]:
+        if item["id"] == model_id:
+            return item
+    return None
+
+
+def ai_settings():
+    models = [item for item in ai_config()["models"] if item["enabled"] and item["role"] == "primary"]
+    if not models:
+        models = [item for item in ai_config()["models"] if item["enabled"]]
+    if models:
+        return models[0]
+    return _one_model({})
+
+
+def public_models():
+    rows = []
+    for item in ai_config()["models"]:
+        shown = dict(item)
+        shown["has_key"] = bool(shown.pop("api_key"))
+        rows.append(shown)
+    return rows
 
 
 def parse_temperature(value):
@@ -334,16 +390,18 @@ def parse_temperature(value):
         return 0.2
 
 
-def merge_ai_config(current, values):
-    """Fold one settings form into the stored ai section.
+def merge_model(current, values):
+    """Fold one model form into one stored model.
 
     An empty api_key means "keep the saved one"; the literal "clear" removes it.
     """
     merged = dict(current or {})
-    for field in ("provider", "base_url", "model"):
+    for field in ("name", "role", "provider", "base_url", "model"):
         value = values.get(field)
         if value is not None:
             merged[field] = str(value).strip()
+    if values.get("enabled") is not None:
+        merged["enabled"] = bool(values.get("enabled"))
     temperature = values.get("temperature")
     if temperature is not None:
         text = str(temperature).strip()
@@ -375,6 +433,10 @@ def merge_ai_config(current, values):
         elif key:
             merged["api_key"] = key
     return merged
+
+
+def merge_ai_config(current, values):
+    return merge_model(current, values)
 
 
 def ai_ready():
@@ -562,10 +624,22 @@ def draft_event(text, persons=None, user_id=None):
             local["ai_quota"] = {"quota": quota, "used": used, "remaining": remaining}
             return local
 
-    try:
-        refined = call_ai(text, timeout=ai_settings()["timeout"])
-    except ValueError as exc:
-        local["notes"].append(str(exc) + "，已改用本地解析")
+    candidates = [item for item in ai_config()["models"] if item["enabled"] and item["base_url"] and item["model"] and item["api_key"]]
+    ordered = [item for item in candidates if item["role"] == "primary"] + [item for item in candidates if item["role"] != "primary"]
+    refined = None
+    last_error = None
+    for settings in ordered:
+        try:
+            refined = call_ai(text, timeout=settings["timeout"], settings=settings)
+            from backend.admin_ops import record_model_call
+            record_model_call(settings["model"], settings["role"], True)
+            break
+        except ValueError as exc:
+            from backend.admin_ops import record_model_call
+            record_model_call(settings["model"], settings["role"], False)
+            last_error = exc
+    if refined is None:
+        local["notes"].append(str(last_error or "没有可用模型") + "，已改用本地解析")
         local["engine"] = "local-fallback"
         return local
 

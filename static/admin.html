@@ -29,6 +29,13 @@
     th, td { text-align: left; padding: 12px 8px; border-bottom: 1px solid rgba(148,163,184,.16); }
     th { color: #94a3b8; font-weight: 500; }
     .grid { display: grid; grid-template-columns: 160px 1fr; gap: 12px; max-width: 680px; align-items: center; }
+    .section-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
+    .section-head h1, .section-head p { margin-top: 0; }
+    .model-row { margin-top: 0; }
+    .model-row > .row { min-height: 58px; justify-content: space-between; padding: 0 4px; border-bottom: 1px solid rgba(148,163,184,.16); }
+    .model-row > .row strong { min-width: 180px; }
+    .model-row > .row .muted { min-width: 90px; }
+    .model-editor { margin-top: 14px; }
     @media (max-width: 800px) { .shell { grid-template-columns: 1fr; } aside { border-right: 0; border-bottom: 1px solid rgba(148,163,184,.16); } }
   </style>
 </head>
@@ -50,6 +57,9 @@
         <button type="button" data-panel="overview" class="active">总览</button>
         <button type="button" data-panel="users">用户模块</button>
         <button type="button" data-panel="model">模型模块</button>
+        <button type="button" data-panel="storage">存储用量</button>
+        <button type="button" data-panel="shares">公开分享</button>
+        <button type="button" data-panel="actions">操作记录</button>
         <button type="button" data-panel="system">系统模块</button>
       </nav>
     </aside>
@@ -59,6 +69,7 @@
         <p class="muted">最近 5 分钟内有操作的登录账号。</p>
         <div style="font-size:42px;margin-top:18px" id="activeUsers">0</div>
         <div class="muted">当前在线人数</div>
+        <table><thead><tr><th>在线用户</th><th>登录数</th><th>操作</th></tr></thead><tbody id="onlineRows"></tbody></table>
       </section>
       <section id="users" hidden>
         <h1>用户模块</h1>
@@ -73,17 +84,24 @@
         
       </section>
       <section id="model" hidden>
-        <h1>模型模块</h1>
-        <p class="muted">只有管理员能看到和修改这些设置。</p>
-        <div id="aiForm" class="grid">
-          <label>服务</label><select id="aiProvider"><option value="deepseek">DeepSeek</option><option value="openai">OpenAI</option><option value="custom">自定义</option></select>
-          <label>地址</label><input id="aiBase">
-          <label>模型</label><input id="aiModel">
-          <label>密钥</label><input id="aiKey" type="password" placeholder="留空表示不修改">
-          <label>超时（秒）</label><input id="aiTimeout" type="number" min="5" value="30">
-          <label></label><button id="saveModel" class="action" type="button">保存模型</button>
-        </div>
-        <div id="aiStatus" class="muted"></div>
+        <div class="section-head"><div><h1>模型模块</h1><p class="muted">一行一个模型。可以有多个主模型和多个从模型，主模型优先使用。</p></div><button id="addModel" class="action" type="button">新增模型</button></div>
+        <div id="modelRows"></div>
+        <div id="modelUsage" class="muted"></div><div id="aiStatus" class="muted"></div>
+      </section>
+      <section id="storage" hidden>
+        <h1>存储用量</h1>
+        <p class="muted">只显示占用空间，不打开文件内容。</p>
+        <div id="storageTotal" class="muted"></div>
+        <table><thead><tr><th>用户</th><th>文件数</th><th>占用</th></tr></thead><tbody id="storageRows"></tbody></table>
+      </section>
+      <section id="shares" hidden>
+        <h1>公开分享</h1>
+        <p class="muted">这里只取消公开分享，不查看分享内容。</p>
+        <table><thead><tr><th>用户</th><th>时间范围</th><th>操作</th></tr></thead><tbody id="shareRows"></tbody></table>
+      </section>
+      <section id="actions" hidden>
+        <h1>操作记录</h1>
+        <table><thead><tr><th>时间</th><th>管理员</th><th>操作</th><th>对象</th></tr></thead><tbody id="actionRows"></tbody></table>
       </section>
       <section id="system" hidden>
         <h1>系统模块</h1>
@@ -112,11 +130,23 @@
     document.querySelectorAll('nav button').forEach((button) => button.addEventListener('click', () => {
       document.querySelectorAll('nav button').forEach((item) => item.classList.remove('active'));
       button.classList.add('active');
-      ['overview','users','model','system'].forEach((id) => document.getElementById(id).hidden = id !== button.dataset.panel);
+      ['overview','users','model','storage','shares','actions','system'].forEach((id) => document.getElementById(id).hidden = id !== button.dataset.panel);
     }));
+    function sizeText(bytes) {
+      const value = Number(bytes || 0);
+      if (value >= 1024 * 1024 * 1024) return (value / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+      if (value >= 1024 * 1024) return (value / 1024 / 1024).toFixed(1) + ' MB';
+      return Math.ceil(value / 1024) + ' KB';
+    }
     async function loadOverview() {
       const data = await call('/api/admin/overview');
       document.getElementById('activeUsers').textContent = data.active_users;
+      document.getElementById('onlineRows').innerHTML = (data.online || []).map((row) => '<tr><td>' + esc(row.username) + '</td><td>' + row.sessions + '</td><td><button class="action danger" data-logout="' + row.user_id + '">强制退出</button></td></tr>').join('');
+      const usage = document.getElementById('modelUsage');
+      if (usage) usage.innerHTML = (data.models || []).map((row) => '<div>' + esc(row.model_name) + ' · ' + (row.role === 'primary' ? '主' : '从') + ' · 成功 ' + row.ok_calls + ' · 失败 ' + row.failed_calls + '</div>').join('') || '今天还没有模型调用。';
+      const storage = data.storage || { users: [], total_bytes: 0 };
+      document.getElementById('storageTotal').textContent = '总占用 ' + sizeText(storage.total_bytes);
+      document.getElementById('storageRows').innerHTML = (storage.users || []).map((row) => '<tr><td>' + esc(row.username) + '</td><td>' + row.files + '</td><td>' + sizeText(row.bytes) + '</td></tr>').join('');
     }
     async function loadUsers() {
       const users = await call('/api/users');
@@ -129,14 +159,25 @@
       const data = await call('/api/invites');
       document.getElementById('invites').innerHTML = (data.invites || []).map((row) => '<div class="row"><span>' + esc(row.code) + '</span><span class="muted">' + (row.active ? '可用' : '已停用') + '</span>' + (row.active ? '<button class="action" data-revoke="' + row.id + '">作废</button>' : '') + '</div>').join('');
     }
+    function modelCard(model, open) {
+      const box = document.createElement('form');
+      box.className = 'model-row';
+      box.dataset.id = model.id || '';
+      box.innerHTML = '<div class="row"><strong data-title>' + esc(model.name || '未命名模型') + '</strong><span class="muted">' + (model.role === 'secondary' ? '从模型' : '主模型') + '</span><span class="muted">' + esc(model.model || '') + '</span><button class="action" data-action="edit" type="button">编辑</button><button class="action" data-action="test" type="button">测试</button><button class="action danger" data-action="delete" type="button">删除</button></div>'
+        + '<div class="grid model-editor"' + (open ? '' : ' hidden') + '><label>名称</label><input data-field="name" value="' + esc(model.name || '') + '"><label>角色</label><select data-field="role"><option value="primary">主模型</option><option value="secondary">从模型</option></select><label>地址</label><input data-field="base_url" value="' + esc(model.base_url || '') + '"><label>模型</label><input data-field="model" value="' + esc(model.model || '') + '"><label>密钥</label><input data-field="api_key" type="password" placeholder="' + (model.has_key ? '已保存，留空不修改' : '填写密钥') + '"><label>超时（秒）</label><input data-field="timeout" type="number" min="5" value="' + esc(model.timeout || 30) + '"><label></label><button class="action" data-action="save" type="button">保存</button></div>';
+      box.querySelector('[data-field="role"]').value = model.role === 'secondary' ? 'secondary' : 'primary';
+      return box;
+    }
+    function modelValues(form) {
+      const values = {};
+      form.querySelectorAll('[data-field]').forEach((field) => { values[field.dataset.field] = field.value.trim(); });
+      return values;
+    }
     async function loadModel() {
-      const data = await call('/api/ai/config');
-      const provider = document.getElementById('aiProvider');
-      const known = ["deepseek", "openai"];
-      provider.value = known.includes(data.provider) ? data.provider : "custom";
-      document.getElementById('aiBase').value = data.base_url || '';
-      document.getElementById('aiModel').value = data.model || '';
-      document.getElementById('aiTimeout').value = data.timeout || 30;
+      const data = await call('/api/ai/models');
+      const rows = document.getElementById('modelRows');
+      rows.replaceChildren();
+      (data.models || []).forEach((model) => rows.appendChild(modelCard(model, false)));
     }
     async function loadSystem() {
       const data = await call('/api/config');
@@ -152,7 +193,7 @@
       catch (error) { document.getElementById('gateStatus').textContent = error.message; return; }
       if (!me || !me.is_admin) { login.hidden = false; shell.hidden = true; return; }
       login.hidden = true; shell.hidden = false;
-      const tasks = [loadOverview, loadUsers, loadModel, loadSystem];
+      const tasks = [loadOverview, loadUsers, loadModel, loadShares, loadActions, loadSystem];
       for (const task of tasks) {
         try { await task(); } catch (error) { console.error(error); }
       }
@@ -170,21 +211,65 @@
       catch (error) { userStatus.textContent = error.message; }
     });
     document.getElementById('userRows').addEventListener('click', async (event) => {
-      const role = event.target.closest('[data-role]'), reset = event.target.closest('[data-reset]'), remove = event.target.closest('[data-delete]');
-      if (!role && !reset && !remove) return;
+      const role = event.target.closest('[data-role]'), reset = event.target.closest('[data-reset]'), disable = event.target.closest('[data-disable]'), remove = event.target.closest('[data-delete]');
+      if (!role && !reset && !disable && !remove) return;
       try {
         if (role) await call('/api/users/' + role.dataset.role + '/role', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ role: role.dataset.next }) });
+        if (disable) await call('/api/users/' + disable.dataset.disable + '/disabled', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ role: disable.dataset.state }) });
         if (reset) { const password = prompt('输入新密码，至少 6 位'); if (!password) return; await call('/api/users/' + reset.dataset.reset + '/password', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ password }) }); }
         if (remove) { if (!confirm('删除这个用户及其记录？')) return; await call('/api/users/' + remove.dataset.delete, { method:'DELETE' }); }
         userStatus.textContent = '已更新。'; await loadUsers();
       } catch (error) { userStatus.textContent = error.message; }
     });
-    document.getElementById('saveModel').addEventListener('click', async () => {
-      const body = { provider: document.getElementById('aiProvider').value, base_url: document.getElementById('aiBase').value.trim(), model: document.getElementById('aiModel').value.trim(), timeout: Number(document.getElementById('aiTimeout').value) };
-      if (document.getElementById('aiKey').value.trim()) body.api_key = document.getElementById('aiKey').value.trim();
-      try { await call('/api/ai/config', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) }); aiStatus.textContent = '模型已保存。'; document.getElementById('aiKey').value = ''; }
-      catch (error) { aiStatus.textContent = error.message;
-        return; }
+    document.getElementById('onlineRows').addEventListener('click', async (event) => {
+      const button = event.target.closest('[data-logout]');
+      if (!button) return;
+      try { await call('/api/admin/sessions/' + button.dataset.logout, { method:'DELETE' }); await loadOverview(); }
+      catch (error) { document.getElementById('gateStatus').textContent = error.message; }
+    });
+    async function loadShares() {
+      const data = await call('/api/admin/shares');
+      document.getElementById('shareRows').innerHTML = (data.shares || []).map((row) => '<tr><td>' + esc(row.username) + '</td><td>' + esc((row.start_date || '开始') + ' 至 ' + (row.end_date || '现在')) + '</td><td><button class="action danger" data-share="' + row.id + '">取消公开</button></td></tr>').join('');
+    }
+    document.getElementById('shareRows').addEventListener('click', async (event) => {
+      const button = event.target.closest('[data-share]');
+      if (!button || !confirm('取消这个公开分享？')) return;
+      await call('/api/admin/shares/' + button.dataset.share, { method:'DELETE' });
+      await loadShares();
+    });
+    async function loadActions() {
+      const data = await call('/api/admin/actions');
+      document.getElementById('actionRows').innerHTML = (data.actions || []).map((row) => '<tr><td>' + esc(row.created_at.replace('T', ' ').slice(0, 16)) + '</td><td>' + esc(row.username || '') + '</td><td>' + esc(row.action) + '</td><td>' + esc(row.target || '') + '</td></tr>').join('');
+    }
+    document.getElementById('addModel').addEventListener('click', () => {
+      document.getElementById('modelRows').appendChild(modelCard({ role:'primary', timeout:30 }, true));
+    });
+    document.getElementById('modelRows').addEventListener('click', async (event) => {
+      const button = event.target.closest('[data-action]');
+      if (!button) return;
+      const form = button.closest('form');
+      if (button.dataset.action === 'edit') { form.querySelector('.model-editor').hidden = false; return; }
+      const id = form.dataset.id;
+      const body = modelValues(form);
+      try {
+        if (button.dataset.action === 'delete') {
+          if (id) await call('/api/ai/models/' + id, { method:'DELETE' });
+          await loadModel();
+          aiStatus.textContent = '模型已删除。';
+          return;
+        }
+        if (!id && button.dataset.action === 'test') { aiStatus.textContent = '先保存，再测试。'; return; }
+        const saved = id
+          ? await call('/api/ai/models/' + id, { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) })
+          : await call('/api/ai/models', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+        if (button.dataset.action === 'test') {
+          const result = await call('/api/ai/models/' + id + '/test', { method:'POST', headers:{'Content-Type':'application/json'}, body: '{}' });
+          aiStatus.textContent = result.ok ? '连接成功。' : (result.error || '连接失败');
+          return;
+        }
+        await loadModel();
+        aiStatus.textContent = '模型已保存。';
+      } catch (error) { aiStatus.textContent = error.message; }
     });
     document.getElementById('systemForm').addEventListener('submit', async (event) => {
       event.preventDefault();
