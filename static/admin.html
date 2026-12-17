@@ -75,14 +75,14 @@
       <section id="model" hidden>
         <h1>模型模块</h1>
         <p class="muted">只有管理员能看到和修改这些设置。</p>
-        <form id="aiForm" class="grid">
+        <div id="aiForm" class="grid">
           <label>服务</label><select id="aiProvider"><option value="deepseek">DeepSeek</option><option value="openai">OpenAI</option><option value="custom">自定义</option></select>
           <label>地址</label><input id="aiBase">
           <label>模型</label><input id="aiModel">
           <label>密钥</label><input id="aiKey" type="password" placeholder="留空表示不修改">
           <label>超时（秒）</label><input id="aiTimeout" type="number" min="5" value="30">
-          <label></label><button class="action" type="submit">保存模型</button>
-        </form>
+          <label></label><button id="saveModel" class="action" type="button">保存模型</button>
+        </div>
         <div id="aiStatus" class="muted"></div>
       </section>
       <section id="system" hidden>
@@ -186,8 +186,7 @@
       const button = event.target.closest('[data-revoke]'); if (!button) return;
       try { await call('/api/invites/' + button.dataset.revoke, { method:'DELETE' }); await loadInvites(); } catch (error) { inviteStatus.textContent = error.message; }
     });
-    document.getElementById('aiForm').addEventListener('submit', async (event) => {
-      event.preventDefault();
+    document.getElementById('saveModel').addEventListener('click', async () => {
       const body = { provider: document.getElementById('aiProvider').value, base_url: document.getElementById('aiBase').value.trim(), model: document.getElementById('aiModel').value.trim(), timeout: Number(document.getElementById('aiTimeout').value) };
       if (document.getElementById('aiKey').value.trim()) body.api_key = document.getElementById('aiKey').value.trim();
       try { await call('/api/ai/config', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) }); aiStatus.textContent = '模型已保存。'; document.getElementById('aiKey').value = ''; }
