@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 from typing import Any, List, Optional
+from backend.documents import read_document
 from backend.database import init_db, get_connection
 from backend.scanner import scan_directory, SUPPORTED_IMAGE_EXTS, SUPPORTED_VIDEO_EXTS
 from backend.thumbs import ensure_thumb, nearest_width
@@ -1237,10 +1238,14 @@ class DocumentDraftRequest(BaseModel):
     text: str
 
 @app.post("/api/ai/document")
-def api_ai_document(req: DocumentDraftRequest):
+async def api_ai_document(file: UploadFile = File(...)):
     require_user_id()
+    content = await file.read()
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="文档不能超过 10 MB")
     try:
-        return draft_document(req.text)
+        text = read_document(file.filename, content)
+        return draft_document(text)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

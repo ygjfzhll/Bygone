@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api } from '../lib/api'
 import { bus, jumpToStar, openEditor } from '../lib/bus'
-import { searchMemory, state } from '../lib/store'
+import { loadAll, searchMemory, state } from '../lib/store'
 import type { SearchRow } from '../lib/types'
 import AiDraftDialog from './AiDraftDialog.vue'
 import EditorDrawer from './EditorDrawer.vue'
@@ -54,6 +54,26 @@ function jump(row: SearchRow): void {
 
 function closeResults(): void {
   resultsOpen.value = false
+}
+
+async function beautify(): Promise<void> {
+  const points = [
+    { key: 'birth', date: state.profile?.birth_date || '' },
+    ...state.milestones.map((item) => ({ key: 'milestone-' + item.id, date: item.start_date || '' })),
+    ...state.events.map((item) => ({ key: 'event-' + item.id, date: item.event_date || '' }))
+  ].map((item) => ({ ...item, date: String(item.date || '').slice(0, 10) })).sort((a, b) => a.date.localeCompare(b.date))
+  const dates = [...new Set(points.map((item) => item.date))]
+  const span = Math.max(1, dates.length - 1)
+  await Promise.all(points.map((item, index) => {
+    const level = dates.indexOf(item.date)
+    const same = points.filter((point) => point.date === item.date)
+    const place = same.findIndex((point) => point.key === item.key)
+    const x = 0.12 + (index / Math.max(1, points.length - 1)) * 0.76
+    const y = Math.round((0.78 - (level / span) * 0.5) * 10000) / 10000
+    state.starLayout[item.key] = { x, y: y + (place - (same.length - 1) / 2) * 0 }
+    return api.saveStar(item.key, x, y)
+  }))
+  await loadAll()
 }
 
 async function signOut(): Promise<void> {
@@ -125,6 +145,7 @@ onBeforeUnmount(() => {
         class="edit-toggle ai-entry"
         @click="aiOpen = true"
       >智能轨迹生成</button>
+      <button v-if="!isShare" type="button" class="edit-toggle" @click="beautify">一键美化轨迹</button>
       <!-- The corner shows nothing identifying: no name, no birth details. -->
       <div class="user-chip">
         <span class="user-mark">我</span>

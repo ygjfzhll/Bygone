@@ -22,7 +22,9 @@ interface DraftForm {
 }
 
 const text = ref('')
-const importMode = ref(false)
+const uploadOpen = ref(false)
+const progress = ref(0)
+const selectedFile = ref<File | null>(null)
 const busy = ref(false)
 const status = ref('')
 const ready = ref(false)
@@ -84,13 +86,65 @@ const engineText: Record<AiDraft['engine'], string> = {
   'local-quota': '今天的 AI 次数用完了，已改用本地解析'
 }
 
+function onFile(event: Event): void {
+  const input = event.target as HTMLInputElement
+  selectedFile.value = input.files?.[0] || null
+}
+
+function drawBagua(): void {
+  const marks = document.querySelector('.bagua-spin g')
+  if (!marks || marks.childElementCount) return
+  ;['111','110','101','100','011','010','001','000'].forEach((code, index) => {
+    const angle = index * Math.PI / 4
+    const group = document.createElementNS('http://www.w3.org/2000/svg', 'g')
+    code.split('').forEach((bit, line) => {
+      const radius = 72 - line * 7
+      const x = 110 + Math.cos(angle) * radius
+      const y = 110 + Math.sin(angle) * radius
+      const dx = Math.cos(angle + Math.PI / 2) * 8
+      const dy = Math.sin(angle + Math.PI / 2) * 8
+      const draw = (start: number, end: number) => {
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'line')
+        path.setAttribute('x1', String(x + dx * start)); path.setAttribute('y1', String(y + dy * start))
+        path.setAttribute('x2', String(x + dx * end)); path.setAttribute('y2', String(y + dy * end))
+        group.appendChild(path)
+      }
+      if (bit === '1') draw(-1, 1); else { draw(-1, -0.15); draw(0.15, 1) }
+    })
+    marks.appendChild(group)
+  })
+}
+
+async function uploadDocument(): Promise<void> {
+  if (!selectedFile.value || busy.value) return
+  busy.value = true
+  progress.value = 8
+  const timer = window.setInterval(() => { progress.value = Math.min(92, progress.value + 4); drawBagua() }, 180)
+  status.value = '正在分析文档…'
+  try {
+    const draft = await api.aiDocument(selectedFile.value)
+    kind.value = draft.kind
+    items.value = (draft.items || []).map(toForm)
+    notes.value = draft.notes || []
+    ready.value = true
+    uploadOpen.value = false
+    status.value = '文档已识别，确认后再保存。'
+    progress.value = 100
+  } catch (error) {
+    status.value = '生成失败：' + (error as Error).message
+  } finally {
+    window.clearInterval(timer)
+    busy.value = false
+  }
+}
+
 async function generate(): Promise<void> {
   const value = text.value.trim()
   if (!value || busy.value) return
   busy.value = true
-  status.value = importMode.value ? '正在识别文档…' : '正在整理这句话…'
+  status.value = '正在整理这句话…'
   try {
-    const draft = importMode.value ? await api.aiDocument(value) : await api.aiDraft(value)
+    const draft = await api.aiDraft(value)
     kind.value = draft.kind
     items.value = (draft.items || []).map(toForm)
     notes.value = draft.notes || []
@@ -171,8 +225,8 @@ async function save(): Promise<void> {
           <div>
             <strong>智能轨迹生成</strong>
             <span class="ai-dialog-sub">写一句话，或导入一份文档</span>
-            <button type="button" class="ai-link" @click="importMode = !importMode">{{ importMode ? '改成一句话' : '导入文档生成轨迹' }}</button>
           </div>
+          <button type="button" class="ai-title-action" @click="uploadOpen = true">导入文档生成轨迹</button>
           <div class="ai-head-tools">
             <button v-if="canEditSettings" type="button" class="ai-link" @click="settingsOpen = true">模型设置</button>
             <button type="button" class="ai-close" @click="emit('close')" aria-label="关闭">×</button>
@@ -180,12 +234,28 @@ async function save(): Promise<void> {
         </div>
 
         <label class="ai-field">
-          <span>{{ importMode ? "把文档内容粘贴到这里" : "那天发生了什么" }}</span>
-          <textarea v-model="text" rows="3" :placeholder="importMode ? '按时间粘贴简历或文档内容' : '比如「2010 年到 2014 年在南京读大学」'"></textarea>
+          <span>那天发生了什么</span>
+          <textarea v-model="text" rows="3" placeholder="比如「2010 年到 2014 年在南京读大学」"></textarea>
         </label>
         <button type="button" class="ai-primary ai-generate" :disabled="busy || !text.trim()" @click="generate">
-          {{ busy ? '正在整理…' : (importMode ? '识别文档' : '生成草稿') }}
+          {{ busy ? '正在整理…' : '生成草稿' }}
         </button>
+        <div v-if="uploadOpen" class="sheet-backdrop" @click.self="uploadOpen = false">
+          <section class="ai-dialog upload-dialog">
+            <div class="ai-dialog-head"><strong>导入文档生成轨迹</strong><button type="button" class="ai-close" @click="uploadOpen = false">×</button></div>
+            <label class="ai-field"><span>选择文档</span><input type="file" accept=".txt,.md,.pdf,.docx" @change="onFile"></label>
+            <div v-if="busy" class="bagua-stage" aria-label="正在分析">
+              <svg viewBox="0 0 220 220">
+                <circle cx="110" cy="110" r="96" fill="none" stroke="rgba(148,163,184,.25)" stroke-width="8"></circle>
+                <circle class="bagua-progress" cx="110" cy="110" r="96" fill="none" stroke="#7dd3fc" stroke-width="8" stroke-linecap="round"></circle>
+                <g class="bagua-spin"><g ref="baguaMarks"></g></g>
+                <g class="bagua-slow"><circle cx="110" cy="110" r="42" fill="#e2e8f0"></circle><path d="M110 68a42 42 0 0 1 0 84 21 21 0 0 1 0-42 21 21 0 0 0 0-42z" fill="#0f172a"></path><circle cx="110" cy="89" r="6" fill="#0f172a"></circle><circle cx="110" cy="131" r="6" fill="#e2e8f0"></circle></g>
+              </svg>
+              <strong>{{ progress }}%</strong>
+            </div>
+            <button v-else type="button" class="ai-primary" :disabled="!selectedFile" @click="uploadDocument">上传并生成轨迹</button>
+          </section>
+        </div>
         <p v-if="status" class="ai-status">{{ status }}</p>
 
         <template v-if="ready && items.length">

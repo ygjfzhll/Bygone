@@ -1259,14 +1259,20 @@ export class StarField {
       const chord = Math.max(1, Math.hypot(p2.x - p1.x, p2.y - p1.y))
       const nx = -(p2.y - p1.y) / chord
       const ny = (p2.x - p1.x) / chord
+      const flat = Math.abs(p1.y - p2.y) < 2
       const years = Math.abs(p2.node.date.getTime() - p1.node.date.getTime()) / (365.25 * 86400000)
       const waves = years >= 5 ? 3 : 2
-      const amp = Math.min(22, 10 + chord * 0.03)
+      const amp = flat ? 0 : Math.min(22, 10 + chord * 0.03)
       for (let step = 1; step <= segSteps; step++) {
         const t = step / segSteps
-        const spot = this.lifePoint(p0, p1, p2, p3, t)
+        const spot = flat
+          ? { x: p1.x + (p2.x - p1.x) * t, y: p1.y }
+          : this.lifePoint(p0, p1, p2, p3, t)
         const wave = Math.sin(Math.PI * waves * t) * amp
-        samples.push({ x: spot.x + nx * wave, y: spot.y + ny * wave, segment: i, dist: 0, u: 0 })
+        const previous = samples[samples.length - 1]
+        const x = Math.max(previous.x, spot.x)
+        const y = flat ? p1.y : spot.y + ny * wave
+        samples.push({ x, y, segment: i, dist: 0, u: 0 })
       }
     }
     let total = 0
@@ -1285,13 +1291,7 @@ export class StarField {
     const ctx = this.ctx
     ctx.beginPath()
     ctx.moveTo(samples[0].x, samples[0].y)
-    for (let i = 1; i < samples.length - 1; i++) {
-      const xc = (samples[i].x + samples[i + 1].x) / 2
-      const yc = (samples[i].y + samples[i + 1].y) / 2
-      ctx.quadraticCurveTo(samples[i].x, samples[i].y, xc, yc)
-    }
-    const last = samples[samples.length - 1]
-    ctx.lineTo(last.x, last.y)
+    for (let i = 1; i < samples.length; i++) ctx.lineTo(samples[i].x, samples[i].y)
   }
 
   // ---------------------------------------------------------------------------
@@ -1751,9 +1751,21 @@ export class StarField {
     const y = mouseY - this.skyDrag.dy
     if (Math.hypot(x - this.skyDrag.x, y - this.skyDrag.y) > 3) this.skyDrag.moved = true
     if (!this.skyDrag.moved) return
-    const margin = 28
-    this.skyDrag.x = Math.min(this.skyLayout.width - margin, Math.max(margin, x))
-    this.skyDrag.y = Math.min(this.skyLayout.height - margin, Math.max(margin, y))
+    const order = this.nodes.findIndex((node) => node.key === this.skyDrag?.key)
+    const previous = order > 0 ? this.drawn.find((star) => star.event.key === this.nodes[order - 1].key) : null
+    const next = order >= 0 && order < this.nodes.length - 1 ? this.drawn.find((star) => star.event.key === this.nodes[order + 1].key) : null
+    if (previous && next) {
+      const ax = next.x - previous.x
+      const ay = next.y - previous.y
+      const length = Math.max(1, ax * ax + ay * ay)
+      const t = Math.min(0.92, Math.max(0.08, ((x - previous.x) * ax + (y - previous.y) * ay) / length))
+      this.skyDrag.x = previous.x + ax * t
+      this.skyDrag.y = previous.y + ay * t
+    } else {
+      const margin = 28
+      this.skyDrag.x = Math.min(this.skyLayout.width - margin, Math.max(margin, x))
+      this.skyDrag.y = Math.min(this.skyLayout.height - margin, Math.max(margin, y))
+    }
     this.renderStarrySky()
   }
 
