@@ -244,7 +244,7 @@ async function save(): Promise<void> {
           <section class="ai-dialog upload-dialog">
             <div class="ai-dialog-head"><strong>导入文档生成轨迹</strong><button type="button" class="ai-close" @click="uploadOpen = false">×</button></div>
             <label class="ai-field"><span>选择文档</span><input type="file" accept=".txt,.md,.pdf,.docx" @change="onFile"></label>
-            <div v-if="busy" class="bagua-stage" aria-label="正在分析">
+            <div v-if="busy" class="bagua-modal" aria-label="正在分析">
               <svg viewBox="0 0 220 220">
                 <circle cx="110" cy="110" r="96" fill="none" stroke="rgba(148,163,184,.25)" stroke-width="8"></circle>
                 <circle class="bagua-progress" cx="110" cy="110" r="96" fill="none" stroke="#7dd3fc" stroke-width="8" stroke-linecap="round"></circle>

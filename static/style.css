@@ -1251,3 +1251,7 @@ header { padding: 26px 32px 0; }
 .bagua-slow { animation:bagua-spin 14s linear infinite reverse; }
 @keyframes bagua-spin { to { transform:rotate(360deg); } }
 @keyframes bagua-progress { to { stroke-dashoffset:-603; } }
+
+.bagua-modal { position:fixed; inset:0; z-index:80; display:grid; place-items:center; align-content:center; gap:14px; background:rgba(2,6,23,.72); }
+.bagua-modal svg { width:min(360px,70vw); height:min(360px,70vw); overflow:visible; }
+.bagua-modal strong { color:#e2e8f0; font-size:28px; letter-spacing:.16em; }
