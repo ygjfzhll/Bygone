@@ -76,11 +76,11 @@
         <h1>模型模块</h1>
         <p class="muted">只有管理员能看到和修改这些设置。</p>
         <form id="aiForm" class="grid">
-          <label>服务</label><select id="aiProvider"><option value="deepseek">DeepSeek</option><option value="openai">OpenAI</option></select>
+          <label>服务</label><select id="aiProvider"><option value="deepseek">DeepSeek</option><option value="openai">OpenAI</option><option value="custom">自定义</option></select>
           <label>地址</label><input id="aiBase">
           <label>模型</label><input id="aiModel">
           <label>密钥</label><input id="aiKey" type="password" placeholder="留空表示不修改">
-          <label>超时（秒）</label><input id="aiTimeout" type="number" min="5">
+          <label>超时（秒）</label><input id="aiTimeout" type="number" min="5" value="30">
           <label></label><button class="action" type="submit">保存模型</button>
         </form>
         <div id="aiStatus" class="muted"></div>
@@ -135,6 +135,7 @@
       aiBase.value = data.base_url || '';
       aiModel.value = data.model || '';
       aiTimeout.value = data.timeout || 30;
+      if (!["deepseek", "openai"].includes(aiProvider.value)) aiProvider.value = "custom";
     }
     async function loadSystem() {
       const data = await call('/api/config');
@@ -164,6 +165,7 @@
     });
     document.getElementById('userRows').addEventListener('click', async (event) => {
       const role = event.target.closest('[data-role]'), reset = event.target.closest('[data-reset]'), remove = event.target.closest('[data-delete]');
+      if (!role && !reset && !remove) return;
       try {
         if (role) await call('/api/users/' + role.dataset.role + '/role', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ role: role.dataset.next }) });
         if (reset) { const password = prompt('输入新密码，至少 6 位'); if (!password) return; await call('/api/users/' + reset.dataset.reset + '/password', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ password }) }); }
@@ -185,7 +187,8 @@
       const body = { provider: aiProvider.value, base_url: aiBase.value.trim(), model: aiModel.value.trim(), timeout: Number(aiTimeout.value) };
       if (aiKey.value.trim()) body.api_key = aiKey.value.trim();
       try { await call('/api/ai/config', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) }); aiStatus.textContent = '模型已保存。'; aiKey.value = ''; }
-      catch (error) { aiStatus.textContent = error.message; }
+      catch (error) { aiStatus.textContent = error.message;
+        return; }
     });
     document.getElementById('systemForm').addEventListener('submit', async (event) => {
       event.preventDefault();
