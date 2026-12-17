@@ -6,6 +6,7 @@ import { loadAll, state } from '../lib/store'
 import type { AiDraft, AiDraftItem } from '../lib/types'
 import AiSettings from './AiSettings.vue'
 
+const props = defineProps<{ mode?: 'sentence' | 'document' }>()
 const emit = defineEmits<{ close: [] }>()
 
 interface DraftForm {
@@ -87,9 +88,9 @@ async function generate(): Promise<void> {
   const value = text.value.trim()
   if (!value || busy.value) return
   busy.value = true
-  status.value = '正在整理这句话…'
+  status.value = props.mode === 'document' ? '正在识别文档…' : '正在整理这句话…'
   try {
-    const draft = await api.aiDraft(value)
+    const draft = props.mode === 'document' ? await api.aiDocument(value) : await api.aiDraft(value)
     kind.value = draft.kind
     items.value = (draft.items || []).map(toForm)
     notes.value = draft.notes || []

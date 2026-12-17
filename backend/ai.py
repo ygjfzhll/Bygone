@@ -686,3 +686,21 @@ def draft_event(text, persons=None, user_id=None):
         remaining, used, quota = ai_remaining(user_id)
         result["ai_quota"] = {"quota": quota, "used": used, "remaining": remaining}
     return result
+
+
+def draft_document(text, persons=None):
+    """Split a resume or timeline document into editable drafts."""
+    pieces = [piece.strip() for piece in re.split(r"\n\s*\n|(?<=[。！？])\s*(?=\d{4})", text or "") if piece.strip()]
+    if not pieces:
+        raise ValueError("文档里没有可识别的内容")
+    items = []
+    notes = []
+    for piece in pieces[:30]:
+        draft = draft_event(piece, persons)
+        for item in draft.get("items") or []:
+            if item.get("event_date"):
+                items.append(item)
+        notes.extend(draft.get("notes") or [])
+    if not items:
+        raise ValueError("没有识别出带日期的经历")
+    return {"kind": "multiple", "items": items, "notes": notes[:5], "engine": "document"}

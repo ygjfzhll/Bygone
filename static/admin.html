@@ -68,7 +68,7 @@
         <h1>总览</h1>
         <p class="muted">最近 5 分钟内有操作的登录账号。</p>
         <div style="font-size:42px;margin-top:18px" id="activeUsers">0</div>
-        <div class="muted">当前在线人数</div><div id="systemHealth" class="muted"></div>
+        <div class="muted">当前在线人数</div>
         <table><thead><tr><th>在线用户</th><th>登录数</th><th>操作</th></tr></thead><tbody id="onlineRows"></tbody></table>
       </section>
       <section id="users" hidden>
@@ -104,6 +104,9 @@
         <table><thead><tr><th>时间</th><th>管理员</th><th>操作</th><th>对象</th></tr></thead><tbody id="actionRows"></tbody></table>
       </section>
       <section id="system" hidden>
+        <h1>系统模块</h1>
+        <h2 style="margin:28px 0 12px;font-size:18px;font-weight:560">系统信息</h2>
+        <table><thead><tr><th>项目</th><th>状态</th><th>异常原因</th></tr></thead><tbody id="healthRows"></tbody></table>
         <h1>系统模块</h1>
         <p class="muted">注册方式和容量限制。密钥不会在这里显示。</p>
         <form id="systemForm" class="grid">
@@ -142,8 +145,11 @@
       const data = await call('/api/admin/overview');
       document.getElementById('activeUsers').textContent = data.active_users;
       const status = data.status || {};
-      const health = document.getElementById('systemHealth');
-      if (health) health.textContent = '数据库 ' + (status.database ? '正常' : '异常') + ' · Redis ' + (status.redis ? '正常' : '异常') + ' · 对象存储 ' + (status.storage ? '正常' : '异常');
+      const labels = [['database','数据库'], ['redis','Redis'], ['storage','对象存储']];
+      document.getElementById('healthRows').innerHTML = labels.map(([key, label]) => {
+        const item = status[key] || {};
+        return '<tr><td>' + label + '</td><td>' + (item.ok ? '正常' : '异常') + '</td><td>' + esc(item.ok ? '' : (item.reason || '连接失败')) + '</td></tr>';
+      }).join('');
       document.getElementById('onlineRows').innerHTML = (data.online || []).map((row) => '<tr><td>' + esc(row.username) + '</td><td>' + row.sessions + '</td><td><button class="action danger" data-logout="' + row.user_id + '">强制退出</button></td></tr>').join('');
       const usage = document.getElementById('modelUsage');
       if (usage) usage.innerHTML = (data.models || []).map((row) => '<div>' + esc(row.model_name) + ' · ' + (row.role === 'primary' ? '主' : '从') + ' · 成功 ' + row.ok_calls + ' · 失败 ' + row.failed_calls + '</div>').join('');

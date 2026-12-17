@@ -15,7 +15,7 @@ from typing import Any, List, Optional
 from backend.database import init_db, get_connection
 from backend.scanner import scan_directory, SUPPORTED_IMAGE_EXTS, SUPPORTED_VIDEO_EXTS
 from backend.thumbs import ensure_thumb, nearest_width
-from backend.ai import PROVIDERS, ai_config, ai_ready, ai_settings, draft_event, merge_model, model_by_id, parse_temperature, probe_connection, public_models, save_models
+from backend.ai import PROVIDERS, ai_config, ai_ready, ai_settings, draft_document, draft_event, merge_model, model_by_id, parse_temperature, probe_connection, public_models, save_models
 from backend.scan_jobs import scan_jobs
 from backend.admin_ops import cancel_public_share, force_logout, list_actions, model_usage, online_sessions, public_shares, record_action, storage_report, system_status
 from backend.oss_store import missing_credentials, open_stored_file, storage_settings, upload_file, plaintext_secrets_in_config
@@ -1232,6 +1232,17 @@ def api_test_ai(req: AiConfigWrite | None = None):
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
 
+
+class DocumentDraftRequest(BaseModel):
+    text: str
+
+@app.post("/api/ai/document")
+def api_ai_document(req: DocumentDraftRequest):
+    require_user_id()
+    try:
+        return draft_document(req.text)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 @app.post("/api/ai/draft")
 def api_ai_draft(req: DraftRequest, request: Request):

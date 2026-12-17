@@ -179,23 +179,31 @@ def record_model_call(model_name, role, ok):
 
 def system_status():
     require_admin()
-    status = {"database": True, "redis": False, "storage": False}
+    status = {}
     try:
         conn = get_connection()
         cursor = conn.cursor()
         cursor.execute("SELECT 1")
         conn.close()
-    except Exception:
-        status["database"] = False
+        status["database"] = {"ok": True, "reason": ""}
+    except Exception as exc:
+        status["database"] = {"ok": False, "reason": str(exc)}
     try:
         from backend.sessions import _redis
-        status["redis"] = bool(_redis().ping())
-    except Exception:
-        status["redis"] = False
+        _redis().ping()
+        status["redis"] = {"ok": True, "reason": ""}
+    except Exception as exc:
+        status["redis"] = {"ok": False, "reason": str(exc)}
     try:
         from backend.oss_store import storage_settings
         storage = storage_settings()
-        status["storage"] = storage.get("provider") == "local" or bool(storage.get("oss_bucket") and storage.get("oss_endpoint") and storage.get("oss_access_key_id") and storage.get("oss_access_key_secret"))
-    except Exception:
-        status["storage"] = False
+        missing = [name for name in ("oss_endpoint", "oss_bucket", "oss_access_key_id", "oss_access_key_secret") if not storage.get(name)]
+        if storage.get("provider") == "local":
+            status["storage"] = {"ok": True, "reason": ""}
+        elif missing:
+            status["storage"] = {"ok": False, "reason": "缺少 " + "、".join(missing)}
+        else:
+            status["storage"] = {"ok": True, "reason": ""}
+    except Exception as exc:
+        status["storage"] = {"ok": False, "reason": str(exc)}
     return status

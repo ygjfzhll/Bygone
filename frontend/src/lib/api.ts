@@ -148,6 +148,7 @@ export const api = {
 
   // AI draft from one sentence (local rules by default, an optional model refines it)
   aiDraft: (text: string) => request<AiDraft>('/api/ai/draft', send('POST', { text })),
+  aiDocument: (text: string) => request<AiDraft>('/api/ai/document', send('POST', { text })),
   getAiSettings: () => request<AiSettings>('/api/ai/config'),
   saveAiSettings: (body: AiSettingsWrite) => request<AiSettings>('/api/ai/config', send('PUT', body)),
   testAi: (body: AiSettingsWrite) => request<AiProbe>('/api/ai/test', send('POST', body)),
