@@ -84,7 +84,7 @@
         
       </section>
       <section id="model" hidden>
-        <div class="section-head"><div><h1>模型模块</h1><p class="muted">一行一个模型。可以有多个主模型和多个从模型，主模型优先使用。</p></div><button id="addModel" class="action" type="button">新增模型</button></div>
+        <div class="section-head"><div><h1>模型模块</h1></div><button id="addModel" class="action" type="button">新增模型</button></div>
         <div id="modelRows"></div>
         <div id="modelUsage" class="muted"></div><div id="aiStatus" class="muted"></div>
       </section>
@@ -143,7 +143,7 @@
       document.getElementById('activeUsers').textContent = data.active_users;
       document.getElementById('onlineRows').innerHTML = (data.online || []).map((row) => '<tr><td>' + esc(row.username) + '</td><td>' + row.sessions + '</td><td><button class="action danger" data-logout="' + row.user_id + '">强制退出</button></td></tr>').join('');
       const usage = document.getElementById('modelUsage');
-      if (usage) usage.innerHTML = (data.models || []).map((row) => '<div>' + esc(row.model_name) + ' · ' + (row.role === 'primary' ? '主' : '从') + ' · 成功 ' + row.ok_calls + ' · 失败 ' + row.failed_calls + '</div>').join('') || '今天还没有模型调用。';
+      if (usage) usage.innerHTML = (data.models || []).map((row) => '<div>' + esc(row.model_name) + ' · ' + (row.role === 'primary' ? '主' : '从') + ' · 成功 ' + row.ok_calls + ' · 失败 ' + row.failed_calls + '</div>').join('');
       const storage = data.storage || { users: [], total_bytes: 0 };
       document.getElementById('storageTotal').textContent = '总占用 ' + sizeText(storage.total_bytes);
       document.getElementById('storageRows').innerHTML = (storage.users || []).map((row) => '<tr><td>' + esc(row.username) + '</td><td>' + row.files + '</td><td>' + sizeText(row.bytes) + '</td></tr>').join('');
