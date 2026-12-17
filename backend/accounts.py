@@ -40,6 +40,7 @@ def public_user(row):
         "username": row["username"],
         "is_admin": bool(row.get("is_admin")) or ("admin" in roles),
         "disabled": bool(row.get("disabled")),
+        "disabled_reason": row.get("disabled_reason") or "",
         "roles": roles,
         "permissions": permissions,
     }
@@ -341,7 +342,7 @@ def list_users():
     require_admin()
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT id, username, is_admin, disabled FROM users ORDER BY id ASC")
+    cursor.execute("SELECT id, username, is_admin, disabled, disabled_reason FROM users ORDER BY id ASC")
     rows = [public_user(attach_access(cursor, dict(row))) for row in cursor.fetchall()]
     conn.close()
     return rows
@@ -383,8 +384,7 @@ def reset_user_password(user_id, password):
     return updated
 
 
-def delete_user(user_id):
-    admin_id = require_admin()
+def purge_user(user_id):
     if user_id == admin_id:
         raise ValueError("不能删除当前登录的管理员")
     conn = get_connection()
@@ -427,10 +427,13 @@ def delete_user(user_id):
     conn.close()
     return deleted
 
-def set_user_disabled(user_id, disabled):
+def set_user_disabled(user_id, disabled, reason=""):
     admin_id = require_admin()
     if user_id == admin_id and disabled:
         raise ValueError("不能停用当前登录的管理员")
+    reason = str(reason or "").strip()
+    if disabled and not reason:
+        raise ValueError("请填写停用原因")
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute("SELECT username, is_admin FROM users WHERE id = %s", (user_id,))
@@ -443,7 +446,7 @@ def set_user_disabled(user_id, disabled):
         if cursor.fetchone()["n"] < 1:
             conn.close()
             raise ValueError("至少要留下一个可用的管理员")
-    cursor.execute("UPDATE users SET disabled = %s WHERE id = %s", (disabled, user_id))
+    cursor.execute("UPDATE users SET disabled = %s, disabled_reason = %s WHERE id = %s", (disabled, reason if disabled else "", user_id))
     if disabled:
         cursor.execute("SELECT token FROM sessions WHERE user_id = %s", (user_id,))
         tokens = [item["token"] for item in cursor.fetchall()]
@@ -457,7 +460,7 @@ def set_user_disabled(user_id, disabled):
         forget(token)
         _SESSION_CACHE.pop(token, None)
     from backend.admin_ops import record_action
-    record_action("停用用户" if disabled else "恢复用户", row["username"])
+    record_action("停用用户" if disabled else "恢复用户", row["username"], reason)
     return 1
 
 
@@ -502,3 +505,40 @@ def active_user_count():
     count = cursor.fetchone()["n"]
     conn.close()
     return int(count or 0)
+
+
+def export_my_data():
+    user_id = require_user_id()
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT username FROM users WHERE id = %s", (user_id,))
+    user = cursor.fetchone()
+    data = {"username": user["username"] if user else ""}
+    for table in ("user_profile", "milestones", "persons", "life_events", "assets", "star_positions"):
+        cursor.execute(f"SELECT * FROM {table} WHERE user_id = %s", (user_id,))
+        data[table] = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return data
+
+
+
+
+def delete_user(user_id):
+    admin_id = require_admin()
+    if user_id == admin_id:
+        raise ValueError("不能删除当前登录的管理员")
+    return purge_user(user_id)
+
+
+def delete_my_account(password):
+    user_id = require_user_id()
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT password_hash, is_admin FROM users WHERE id = %s", (user_id,))
+    user = cursor.fetchone()
+    conn.close()
+    if not user or not verify_password(password, user["password_hash"]):
+        raise ValueError("密码不对")
+    if user["is_admin"]:
+        raise ValueError("管理员账号不能在这里注销")
+    purge_user(user_id)

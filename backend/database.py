@@ -287,6 +287,7 @@ def init_db():
         ensure_column(cursor, table, "user_id", "INTEGER")
     ensure_column(cursor, "users", "is_admin", "BOOLEAN NOT NULL DEFAULT FALSE")
     ensure_column(cursor, "users", "disabled", "BOOLEAN NOT NULL DEFAULT FALSE")
+    ensure_column(cursor, "users", "disabled_reason", "TEXT")
     ensure_column(cursor, "shares", "created_at", "TIMESTAMPTZ NOT NULL DEFAULT NOW()")
     ensure_column(cursor, "sessions", "last_seen", "TIMESTAMPTZ")
     ensure_column(cursor, "sessions", "expires_at", "TIMESTAMPTZ")

@@ -17,7 +17,7 @@ from backend.scanner import scan_directory, SUPPORTED_IMAGE_EXTS, SUPPORTED_VIDE
 from backend.thumbs import ensure_thumb, nearest_width
 from backend.ai import PROVIDERS, ai_config, ai_ready, ai_settings, draft_event, merge_model, model_by_id, parse_temperature, probe_connection, public_models, save_models
 from backend.scan_jobs import scan_jobs
-from backend.admin_ops import cancel_public_share, force_logout, list_actions, model_usage, online_sessions, public_shares, storage_report
+from backend.admin_ops import cancel_public_share, force_logout, list_actions, model_usage, online_sessions, public_shares, record_action, storage_report, system_status
 from backend.oss_store import missing_credentials, open_stored_file, storage_settings, upload_file, plaintext_secrets_in_config
 from backend.shares import create_share, delete_share, list_shares, read_share
 from backend.friends import accept_friend, list_friendships, request_friend
@@ -30,7 +30,7 @@ from backend.archive import (
 )
 from backend.config_store import add_config, delete_config, get_config, load_config, set_config
 from backend.settings_store import load_setting, save_setting
-from backend.accounts import bind_request_user, clear_session_cookie, ensure_admin, login_user, logout_user, create_user, delete_user, active_user_count, list_users, register_user, require_admin, require_permission, require_user_id, reset_user_password, set_session_cookie, set_user_disabled, set_user_role, OPEN_PATHS, COOKIE
+from backend.accounts import bind_request_user, clear_session_cookie, ensure_admin, login_user, logout_user, create_user, delete_user, active_user_count, list_users, register_user, require_admin, require_permission, require_user_id, reset_user_password, set_session_cookie, delete_my_account, export_my_data, set_user_disabled, set_user_role, OPEN_PATHS, COOKIE
 from backend import invites as invite_gate
 from backend import ratelimit
 from backend import uploads as upload_flow
@@ -297,6 +297,23 @@ def api_logout(request: Request):
 def api_me(request: Request):
     return bind_request_user(request)
 
+@app.get("/api/me/export")
+def api_export_me():
+    return export_my_data()
+
+class PasswordConfirm(BaseModel):
+    password: str
+
+@app.post("/api/me/delete")
+def api_delete_me(req: PasswordConfirm):
+    try:
+        delete_my_account(req.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    response = JSONResponse({"status": "success"})
+    clear_session_cookie(response)
+    return response
+
 @app.get("/api/config")
 def api_get_config():
     require_permission("config.manage")
@@ -345,9 +362,11 @@ def api_set_config(req: ConfigWrite):
     if req.key in SECRET_MASKS and isinstance(value, dict):
         value = _merge_masked(req.key, value)
     try:
-        return _masked(set_config(req.key, value))
+        saved = _masked(set_config(req.key, value))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    record_action("修改系统设置", req.key)
+    return saved
 
 @app.delete("/api/config/{key}")
 def api_delete_config(key: str):
@@ -372,7 +391,7 @@ class PasswordResetRequest(BaseModel):
 
 @app.get("/api/admin/overview")
 def api_admin_overview():
-    return {"active_users": active_user_count(), "online": online_sessions(), "storage": storage_report(), "models": model_usage()}
+    return {"active_users": active_user_count(), "online": online_sessions(), "storage": storage_report(), "models": model_usage(), "status": system_status()}
 
 @app.delete("/api/admin/sessions/{user_id}")
 def api_force_logout(user_id: int):
@@ -392,10 +411,15 @@ def api_cancel_public_share(share_id: int):
 def api_admin_actions():
     return {"actions": list_actions()}
 
+class DisableRequest(BaseModel):
+    disabled: bool
+    reason: str = ""
+
+
 @app.put("/api/users/{user_id}/disabled")
-def api_disable_user(user_id: int, req: RoleRequest):
+def api_disable_user(user_id: int, req: DisableRequest):
     try:
-        if not set_user_disabled(user_id, req.role == "disabled"):
+        if not set_user_disabled(user_id, req.disabled, req.reason):
             raise HTTPException(status_code=404, detail="用户不存在")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -419,6 +443,7 @@ def api_reset_user_password(user_id: int, req: PasswordResetRequest):
             raise HTTPException(status_code=404, detail="用户不存在")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    record_action("重设密码", str(user_id))
     return {"status": "success"}
 
 @app.delete("/api/users/{user_id}")
@@ -1106,6 +1131,7 @@ def api_add_ai_model(req: AiModelWrite):
     models = _stored_models()
     models.append(created)
     save_models(models)
+    record_action("新增模型", created.get("name") or created.get("model"))
     return {"models": public_models()}
 
 
@@ -1121,16 +1147,19 @@ def api_update_ai_model(model_id: str, req: AiModelWrite):
         raise HTTPException(status_code=400, detail=str(exc))
     models = [updated if item["id"] == model_id else item for item in _stored_models()]
     save_models(models)
+    record_action("修改模型", updated.get("name") or updated.get("model"))
     return {"models": public_models()}
 
 
 @app.delete("/api/ai/models/{model_id}")
 def api_delete_ai_model(model_id: str):
     require_permission("config.manage")
+    current = model_by_id(model_id)
     models = [item for item in _stored_models() if item["id"] != model_id]
-    if len(models) == len(_stored_models()):
+    if not current:
         raise HTTPException(status_code=404, detail="模型不存在")
     save_models(models)
+    record_action("删除模型", current.get("name") or current.get("model"))
     return {"models": public_models()}
 
 

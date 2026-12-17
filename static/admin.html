@@ -68,7 +68,7 @@
         <h1>总览</h1>
         <p class="muted">最近 5 分钟内有操作的登录账号。</p>
         <div style="font-size:42px;margin-top:18px" id="activeUsers">0</div>
-        <div class="muted">当前在线人数</div>
+        <div class="muted">当前在线人数</div><div id="systemHealth" class="muted"></div>
         <table><thead><tr><th>在线用户</th><th>登录数</th><th>操作</th></tr></thead><tbody id="onlineRows"></tbody></table>
       </section>
       <section id="users" hidden>
@@ -141,6 +141,9 @@
     async function loadOverview() {
       const data = await call('/api/admin/overview');
       document.getElementById('activeUsers').textContent = data.active_users;
+      const status = data.status || {};
+      const health = document.getElementById('systemHealth');
+      if (health) health.textContent = '数据库 ' + (status.database ? '正常' : '异常') + ' · Redis ' + (status.redis ? '正常' : '异常') + ' · 对象存储 ' + (status.storage ? '正常' : '异常');
       document.getElementById('onlineRows').innerHTML = (data.online || []).map((row) => '<tr><td>' + esc(row.username) + '</td><td>' + row.sessions + '</td><td><button class="action danger" data-logout="' + row.user_id + '">强制退出</button></td></tr>').join('');
       const usage = document.getElementById('modelUsage');
       if (usage) usage.innerHTML = (data.models || []).map((row) => '<div>' + esc(row.model_name) + ' · ' + (row.role === 'primary' ? '主' : '从') + ' · 成功 ' + row.ok_calls + ' · 失败 ' + row.failed_calls + '</div>').join('');
@@ -215,7 +218,7 @@
       if (!role && !reset && !disable && !remove) return;
       try {
         if (role) await call('/api/users/' + role.dataset.role + '/role', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ role: role.dataset.next }) });
-        if (disable) await call('/api/users/' + disable.dataset.disable + '/disabled', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ role: disable.dataset.state }) });
+        if (disable) { const reason = disable.dataset.state === 'disabled' ? prompt('填写停用原因') : ''; if (disable.dataset.state === 'disabled' && !reason) return; await call('/api/users/' + disable.dataset.disable + '/disabled', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ disabled: disable.dataset.state === 'disabled', reason: reason || '' }) }); }
         if (reset) { const password = prompt('输入新密码，至少 6 位'); if (!password) return; await call('/api/users/' + reset.dataset.reset + '/password', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ password }) }); }
         if (remove) { if (!confirm('删除这个用户及其记录？')) return; await call('/api/users/' + remove.dataset.delete, { method:'DELETE' }); }
         userStatus.textContent = '已更新。'; await loadUsers();

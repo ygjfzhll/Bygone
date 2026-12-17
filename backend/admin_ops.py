@@ -175,3 +175,27 @@ def record_model_call(model_name, role, ok):
     )
     conn.commit()
     conn.close()
+
+
+def system_status():
+    require_admin()
+    status = {"database": True, "redis": False, "storage": False}
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT 1")
+        conn.close()
+    except Exception:
+        status["database"] = False
+    try:
+        from backend.sessions import _redis
+        status["redis"] = bool(_redis().ping())
+    except Exception:
+        status["redis"] = False
+    try:
+        from backend.oss_store import storage_settings
+        storage = storage_settings()
+        status["storage"] = storage.get("provider") == "local" or bool(storage.get("oss_bucket") and storage.get("oss_endpoint") and storage.get("oss_access_key_id") and storage.get("oss_access_key_secret"))
+    except Exception:
+        status["storage"] = False
+    return status
